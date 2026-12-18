@@ -6,14 +6,15 @@ from .utils import euler_to_quat, slerp, quat_omega_fd
 
 
 class TrajState:
-    """单时刻轨迹状态容器。"""
+    """单时刻轨迹状态；twist_feedforward 可给出已知的世界系参考速度 [v; w]。"""
 
-    def __init__(self, pos, quat, euler, vel_true, omega_true):
+    def __init__(self, pos, quat, euler, vel_true, omega_true, *, twist_feedforward=None):
         self.pos = pos
         self.quat = quat
         self.euler = euler
         self.vel_true = vel_true
         self.omega_true = omega_true
+        self.twist_feedforward = twist_feedforward
 
 
 class BaseTrajectory:

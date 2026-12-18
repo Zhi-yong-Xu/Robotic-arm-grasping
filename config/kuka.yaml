@@ -1,6 +1,10 @@
 simulation:
   model_path: "model/kuka/iiwa14.xml"
   duration: null
+  moving_pickup:
+    enabled: true
+    amplitude: 0.1  # 滑台往复单侧行程，m
+    period: 4.8      # 往复周期，s
 
 robot:
   type: "iiwa14"
@@ -18,6 +22,9 @@ task:
   target_quat: [0.70710678, 0.0, 0.70710678, 0.0]
   safe_lift_height: 0.15
   grab_height: 0.0
+  track_xy_tol: 0.003     # 闭爪前水平对准容差，m
+  track_speed_tol: 0.018 # 闭爪前水平相对速度容差，m/s
+  min_pickup_speed: 0.065 # 闭爪时要求方块仍明显在移动，m/s
   pos_tol: 0.008
   quat_tol: 0.08
   gripper_wait_steps: 200
@@ -39,6 +46,7 @@ kinematic_controller:
   kp: 5.0
   damping: 1.0e-4
   ee_vel_limit: [0.1, 1.5]
+  tracking_linear_vel_limit: 0.24  # 仅运动跟踪阶段，m/s
   dls_lambda: 0.01
   dls_eps: 1.0e-3
   k_manip: 0.0

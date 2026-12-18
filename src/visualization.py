@@ -1,4 +1,4 @@
-"""MuJoCo Viewer 中的放置区与末端目标标记，仅绘制、不参与碰撞。"""
+"""MuJoCo Viewer 中的放置区、取件轨道与末端标记，不参与碰撞。"""
 import mujoco
 import numpy as np
 
@@ -32,11 +32,32 @@ def _draw_place_frame(scene, task):
         scene.ngeom += 1
 
 
+def _draw_pickup_track(scene, task):
+    """画出滑台中心的行程范围，作为观察水平位移的静止参照。"""
+    pickup = task.pickup
+    if pickup is None or scene.maxgeom - scene.ngeom < 2:
+        return
+    data = task.robot.data
+    axis = pickup.axis
+    across = np.array([-axis[1], axis[0], 0.0])
+    rotation = np.column_stack((axis, across, [0.0, 0.0, 1.0])).ravel()
+    center = pickup.center
+    center[2] = data.geom_xpos[task.ground_gid, 2] + 0.001
+    for offset in (-0.064, 0.064):
+        geom = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_BOX,
+                            (pickup.amplitude, 0.002, 0.0005), center + offset * across,
+                            rotation, (0.37, 0.67, 0.94, 1.0))
+        geom.emission = 0.4
+        scene.ngeom += 1
+
+
 def draw_scene(viewer, task, target_pos):
     """按场景配置刷新地面的放置框和当前末端目标点。"""
     scene = viewer.user_scn
     scene.ngeom = 0
     _draw_place_frame(scene, task)
+    _draw_pickup_track(scene, task)
     if scene.ngeom < scene.maxgeom:
         mujoco.mjv_initGeom(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE,
                             (0.006, 0, 0), target_pos, _IDENTITY, (1, 1, 0, 0.8))

@@ -254,10 +254,17 @@
         </body>
       </body>
     </body>
-    <body name="cube" pos="0.6 0.0 0.012">
+    <body name="cube" pos="0.6 0.0 0.020">
       <freejoint/>
-      <geom name="cube_collision" type="box" size="0.02 0.02 0.02" mass="5.0"
+      <geom name="cube_collision" type="box" conaffinity="9" size="0.02 0.02 0.02" mass="5.0"
             rgba="1 0.5 0 1" friction="3.0 0.1 0.0001"/>
+    </body>
+    <!-- 用独立碰撞位只接触方块，避免滑台与地面、机器人互撞。 -->
+    <body name="pickup_slide" pos="0.6 0.0 -0.004">
+      <joint name="pickup_slide_joint" type="slide" axis="1 0 0" limited="true" range="-0.16 0.16"/>
+      <geom name="pickup_slide_surface" type="box" size="0.06 0.06 0.004" mass="2"
+            contype="8" conaffinity="0" priority="2" condim="3" friction="1.2 0.005 0.0001"
+            solref="0.006 1" solimp="0.99 0.999 0.001" rgba="0.22 0.48 0.65 1"/>
     </body>
   </worldbody>
 
@@ -278,6 +285,8 @@
     <position name="finger2_act" joint="finger_joint2" kp="2000" kv="20" ctrlrange="-0.085 0.04" forcerange="-200 200"/>
     <!-- <motor name="finger1_act" joint="finger_joint1" ctrlrange="-50 50" gear="1"/> -->
     <!-- <motor name="finger2_act" joint="finger_joint2" ctrlrange="-50 50" gear="1"/> -->
+    <position name="pickup_slide_act" joint="pickup_slide_joint" kp="800" kv="65"
+              ctrlrange="-0.15 0.15" forcerange="-60 60"/>
   </actuator>
   <contact>
     <!-- 接触参数针对指垫与方块，避免 5 kg 负载下软接触产生明显穿透。 -->

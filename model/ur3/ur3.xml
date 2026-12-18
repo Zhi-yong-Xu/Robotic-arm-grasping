@@ -205,9 +205,16 @@
         </body>
       </body>
     </body>
-    <body name="cube" pos="0.10 -0.34 0.010">
+    <body name="cube" pos="0.10 -0.34 0.012">
       <freejoint/>
-      <geom name="ur3_cube" type="box" size="0.02 0.02 0.02" mass="0.1" rgba="1 0.5 0 1"/>
+      <geom name="ur3_cube" type="box" conaffinity="9" size="0.02 0.02 0.02" mass="0.1" rgba="1 0.5 0 1"/>
+    </body>
+    <!-- 用独立碰撞位只接触方块，避免滑台与地面、机器人互撞。 -->
+    <body name="pickup_slide" pos="0.10 -0.34 -0.012">
+      <joint name="pickup_slide_joint" type="slide" axis="0 1 0" limited="true" range="-0.16 0.16"/>
+      <geom name="pickup_slide_surface" type="box" size="0.06 0.06 0.004" mass="2"
+            contype="8" conaffinity="0" priority="2" condim="3" friction="1.2 0.005 0.0001"
+            solref="0.006 1" solimp="0.99 0.999 0.001" rgba="0.22 0.48 0.65 1"/>
     </body>
   </worldbody>
 
@@ -239,6 +246,8 @@
     <!-- 负位置参考只用于预紧；两个手指仍受其物理行程限制。 -->
     <position name="gripper" joint="joint7" class="finger" kp="300" kv="6"
               ctrlrange="-0.032 0.044" forcerange="-22 22"/>
+    <position name="pickup_slide_act" joint="pickup_slide_joint" kp="800" kv="65"
+              ctrlrange="-0.15 0.15" forcerange="-60 60"/>
   </actuator>
 
 </mujoco>

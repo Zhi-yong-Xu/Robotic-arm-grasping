@@ -27,18 +27,27 @@ class BaseTask:
         return False
 
 
-@task_registry.register("panda_grasp")  # 保留配置中的任务名；Panda 和 KUKA 共用。
+@task_registry.register("panda_grasp")  # 保留三台机械臂配置中的历史任务名。
 class PandaGraspTask(BaseTask):
     (MOVE_TO_INIT, MOVE_TO_CUBE_ABOVE, OPEN_GRIPPER, MOVE_TO_GRAB_HEIGHT,
      CLOSE_GRIPPER, VERIFY_GRASP, LIFT_CUBE, MOVE_TO_PLACE_ABOVE,
      MOVE_TO_PLACE_HEIGHT, RELEASE_CUBE, RETREAT, MOVE_BACK_TO_INIT,
      FINISHED, FAILED) = range(14)
     _GRIP_READY_RATIO = 0.90
+    _LIFT_TRACK_FADE_M = 0.015
     _PHASE_NAMES = ("初始位姿", "抓取点上方", "张爪", "下降抓取", "闭爪", "确认抓取",
                     "抬升", "搬运", "下降放置", "释放", "垂直撤离", "返回初始位姿")
 
-    def __init__(self, robot, cfg: dict):
+    def __init__(self, robot, cfg: dict, pickup=None):
         self.robot = robot
+        self.pickup = pickup if pickup is not None and pickup.enabled else None
+        self.track_xy_tol = float(cfg.get("track_xy_tol", 0.003))
+        self.track_speed_tol = float(cfg.get("track_speed_tol", 0.018))
+        self.min_pickup_speed = float(cfg.get("min_pickup_speed", 0.0))
+        if not math.isfinite(self.min_pickup_speed) or self.min_pickup_speed < 0:
+            raise ValueError("min_pickup_speed must be finite and nonnegative")
+        if not all(math.isfinite(x) and x > 0 for x in (self.track_xy_tol, self.track_speed_tol)):
+            raise ValueError("track_xy_tol and track_speed_tol must be finite and positive")
         m, d = robot.model, robot.data
         self.init_pos = np.asarray(cfg["init_pos"], dtype=float)
         self.place_pos = np.asarray(cfg["place_pos"], dtype=float)
@@ -122,12 +131,63 @@ class PandaGraspTask(BaseTask):
         self._quat = self.target_quat.copy()
         self._anchor = None
         self._grasp_ref = None
+        self._pickup_offset = None
+        self._twist_feedforward = None
         self._lift_expected_z = None
+        self._lift_start_z = None
+        self._lift_slide_xy = None
+        self._lift_xy = None
+        self._lift_clearance = 0.0
         self._stable = self._lost = 0
         self._support_seen = False
 
     def _cube_pos(self):
         return self.robot.data.xpos[self.cube_bid]
+
+    def _cube_linear_velocity(self):
+        r = self.robot
+        mujoco.mj_objectVelocity(r.model, r.data, mujoco.mjtObj.mjOBJ_BODY,
+                                 self.cube_bid, self._cube_velocity, 0)
+        return self._cube_velocity[3:]
+
+    def _track_pickup(self, height, *, finger_contact=False):
+        if self._pickup_offset is None and finger_contact:
+            # Follow the slide after contact instead of letting the fingers move their own target.
+            self._pickup_offset = self._cube_pos() - self.pickup.position
+        if self._pickup_offset is None:
+            target = self._cube_pos().copy()
+            velocity = self._cube_linear_velocity()
+        else:
+            target = self.pickup.position + self._pickup_offset
+            velocity = self.pickup.velocity
+        target[2] += height
+        self._pos = target
+        self._twist_feedforward = np.r_[velocity[:2], np.zeros(4)]
+
+    def _lift_with_pickup(self, p_cur):
+        """Match slide velocity during liftoff, then freeze XY as the cube clears it."""
+        slide_xy = self.pickup.position[:2]
+        if self._lift_slide_xy is None:
+            self._lift_xy = p_cur[:2].copy()
+            self._lift_slide_xy = slide_xy.copy()
+        self._lift_clearance = max(self._lift_clearance, self._cube_pos()[2] - self._lift_start_z)
+        s = min(1.0, self._lift_clearance / self._LIFT_TRACK_FADE_M)
+        follow = 1.0 - s * s * (3.0 - 2.0 * s)
+        self._lift_xy += follow * (slide_xy - self._lift_slide_xy)
+        self._lift_slide_xy[:] = slide_xy
+        self._pos[:2] = self._lift_xy
+        if follow > 0.0:
+            self._twist_feedforward = np.r_[follow * self.pickup.velocity[:2], np.zeros(4)]
+
+    def _pickup_synchronized(self, p_cur):
+        if self.pickup is None:
+            return True
+        position_error = self._pos[:2] - p_cur[:2]
+        cube_velocity = self._cube_linear_velocity()[:2]
+        velocity_error = cube_velocity - self.robot.ee_twist()[:2]
+        return (np.linalg.norm(position_error) <= self.track_xy_tol
+                and np.linalg.norm(velocity_error) <= self.track_speed_tol
+                and np.linalg.norm(cube_velocity) >= self.min_pickup_speed)
 
     def _cube_relative_pos(self, p_cur):
         rotation = self.robot.data.site_xmat[self.robot.ee_site_id].reshape(3, 3)
@@ -201,6 +261,7 @@ class PandaGraspTask(BaseTask):
 
     def _fail(self, reason, p_cur, q_cur, holding):
         self.failure_reason = reason
+        self._twist_feedforward = None
         self._pos, self._quat = p_cur.copy(), q_cur.copy()
         if not holding:
             self._set_gripper(self.g_open)  # 中止时保留最后的夹持命令，避免自动卸力。
@@ -214,6 +275,7 @@ class PandaGraspTask(BaseTask):
             self._fail(reason, p_cur, q_cur, holding=True)
         else:
             self._set_gripper(self.g_open)
+            self._pickup_offset = None
             self._next(self.MOVE_TO_CUBE_ABOVE)
             print(f"[GraspTask] {reason}，重新定位 ({self.retries}/{self.max_retry})")
 
@@ -224,10 +286,7 @@ class PandaGraspTask(BaseTask):
         xy_error = np.linalg.norm(self._cube_pos()[:2] - self.place_pos[:2])
         if not xy_error <= self.place_xy_tol:
             return False
-        r = self.robot
-        mujoco.mj_objectVelocity(r.model, r.data, mujoco.mjtObj.mjOBJ_BODY,
-                                  self.cube_bid, self._cube_velocity, 0)
-        return bool(np.linalg.norm(self._cube_velocity[3:]) <= self.place_still_speed)
+        return bool(np.linalg.norm(self._cube_linear_velocity()) <= self.place_still_speed)
 
     @property
     def placement_confirmed(self) -> bool:
@@ -268,6 +327,7 @@ class PandaGraspTask(BaseTask):
             self._next(self.RELEASE_CUBE)
 
     def update(self, t, p_cur, q_cur) -> TrajState:
+        self._twist_feedforward = None
         ph = self.phase
         carrying = ph in (self.LIFT_CUBE, self.MOVE_TO_PLACE_ABOVE, self.MOVE_TO_PLACE_HEIGHT)
         if ph in (self.FINISHED, self.FAILED):
@@ -305,37 +365,52 @@ class PandaGraspTask(BaseTask):
 
         elif ph == self.MOVE_TO_CUBE_ABOVE:
             self._set_gripper(self.g_open)
-            if self._anchor is None:
-                self._anchor = self._cube_pos() + np.array([0, 0, self.lift_h])
-            self._pos = self._anchor
+            if self.pickup is not None:
+                self._track_pickup(self.lift_h)
+            else:
+                if self._anchor is None:
+                    self._anchor = self._cube_pos() + np.array([0, 0, self.lift_h])
+                self._pos = self._anchor
             if self._reached(p_cur, q_cur):
                 self._next()
 
         elif ph == self.OPEN_GRIPPER:
             self._set_gripper(self.g_open)
+            if self.pickup is not None:
+                self._track_pickup(self.lift_h)
             if self.step_in_phase * self.robot.dt >= 0.1:
                 self._next()
 
         elif ph == self.MOVE_TO_GRAB_HEIGHT:
-            if self._anchor is None:
-                self._anchor = self._cube_pos() + np.array([0, 0, self.grab_h])
-            self._pos = self._anchor
-            if self._reached(p_cur, q_cur):
+            if self.pickup is not None:
+                self._track_pickup(self.grab_h)
+            else:
+                if self._anchor is None:
+                    self._anchor = self._cube_pos() + np.array([0, 0, self.grab_h])
+                self._pos = self._anchor
+            if self._reached(p_cur, q_cur) and self._pickup_synchronized(p_cur):
                 self._next()
 
         elif ph == self.CLOSE_GRIPPER:
+            if self.pickup is not None:
+                self._track_pickup(self.grab_h,
+                                   finger_contact=max(left_force, right_force) >= self.min_finger_force)
             blend = min(1.0, self.step_in_phase / self.wait_steps)
             self._set_gripper(self.g_open + (self.g_close - self.g_open) * blend)
             if min_force >= self.min_finger_force or self.step_in_phase >= self.wait_steps:
                 self._next()
 
         elif ph == self.VERIFY_GRASP:
+            if self.pickup is not None:
+                self._track_pickup(self.grab_h,
+                                   finger_contact=max(left_force, right_force) >= self.min_finger_force)
             force_ready = (min_force >= self._GRIP_READY_RATIO * target_force
                            and max(left_force, right_force) <= self.grip_max_force)
             self._stable = self._stable + 1 if force_ready else 0
             if self._stable >= self.stable_steps:
                 self._grasp_ref = self._cube_relative_pos(p_cur)
-                self._lift_expected_z = self._cube_pos()[2] + 0.7 * self.lift_h
+                self._lift_start_z = self._cube_pos()[2]
+                self._lift_expected_z = self._lift_start_z + 0.7 * self.lift_h
                 self._lost = 0
                 print(f"[GraspTask] 双指夹稳（{left_force:.2f}/{right_force:.2f} N，"
                       f"单指目标 {target_force:.2f} N），开始抬升")
@@ -351,6 +426,8 @@ class PandaGraspTask(BaseTask):
                 self._anchor = p_cur.copy()
             s = min(1.0, self.step_in_phase / self.lift_duration_steps)
             self._pos = self._anchor + np.array([0, 0, self.lift_h * (10*s**3 - 15*s**4 + 6*s**5)])
+            if self.pickup is not None:
+                self._lift_with_pickup(p_cur)
             if s >= 1.0 and self._reached(p_cur, q_cur):
                 if self._cube_pos()[2] >= self._lift_expected_z and self._lost == 0:
                     self._next()
@@ -387,7 +464,8 @@ class PandaGraspTask(BaseTask):
         return self._trajectory()
 
     def _trajectory(self):
-        return TrajState(self._pos.copy(), self._quat.copy(), None, None, None)
+        return TrajState(self._pos.copy(), self._quat.copy(), None, None, None,
+                         twist_feedforward=self._twist_feedforward)
 
     @property
     def payload_compensation_active(self) -> bool:

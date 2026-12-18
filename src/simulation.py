@@ -2,10 +2,10 @@
 
 每步流程:
   1. 抓放状态机 -> pos_des, quat_des，并更新夹爪指令
-  2. 观测器 -> twist_ref = [v_ref; w_ref]（抓放配置使用零参考速度）
-  3. 运动学控制器: twist_ref + Kp·误差 -> dq_des (含关节限速)
+  2. 移动抓取速度前馈（若无则用观测器） -> twist_ref = [v_ref; w_ref]
+  3. 运动学控制器: twist_ref + Kp·误差 -> 末端速度限幅 -> dq_des
   4. 动力学控制器: dq_des -> tau
-  5. 步进
+  5. 更新滑台指令，写入力矩并步进
 """
 import copy
 
@@ -20,6 +20,7 @@ from .registry import (
 from .utils import quat_to_euler
 from .visualization import draw_scene
 from .analysis import Recorder
+from .pickup import MovingPickup
 
 
 class Simulator:
@@ -32,10 +33,11 @@ class Simulator:
         robot_cfg = copy.deepcopy(cfg["robot"])
         robot_cfg["model_path"] = cfg["simulation"]["model_path"]
         self.robot = robot_registry.create(robot_cfg.pop("type"), cfg=robot_cfg)
+        self.pickup = MovingPickup(self.robot, cfg["simulation"].get("moving_pickup", {}))
 
         task_cfg = copy.deepcopy(cfg["task"])
         self.task = task_registry.create(
-            task_cfg.pop("type"), robot=self.robot, cfg=task_cfg)
+            task_cfg.pop("type"), robot=self.robot, cfg=task_cfg, pickup=self.pickup)
 
         obs_cfg = copy.deepcopy(cfg["observer"])
         self.observer = observer_registry.create(
@@ -59,6 +61,20 @@ class Simulator:
         integral_mode = self.task.arm_integral_mode
         return self.dyn_ctrl.compute(dq_des, payload_enabled=payload_enabled, integral_mode=integral_mode)
 
+    def reference_twist(self, traj):
+        """移动抓取时优先用任务速度，避免与观测器重复计入目标运动。"""
+        truth = None
+        if traj.vel_true is not None and traj.omega_true is not None:
+            truth = np.concatenate([traj.vel_true, traj.omega_true])
+        estimate = self.observer.update(traj.pos, traj.quat, truth)
+        reference = estimate if traj.twist_feedforward is None else traj.twist_feedforward
+        return reference, truth
+
+    def step(self, tau):
+        """在同一步推进滑台、机械臂执行器与自由方块的接触动力学。"""
+        self.pickup.command()
+        self.robot.step(tau)
+
     def run(self):
         robot = self.robot
 
@@ -75,12 +91,7 @@ class Simulator:
 
                 traj = self.task.update(t, p_cur, q_cur)
 
-                if traj.vel_true is not None and traj.omega_true is not None:
-                    twist_true = np.concatenate([traj.vel_true, traj.omega_true])
-                else:
-                    twist_true = None
-
-                twist_ref = self.observer.update(traj.pos, traj.quat, twist_true)
+                twist_ref, twist_true = self.reference_twist(traj)
                 kin_out   = self.kin_ctrl.compute(traj, twist_ref)
                 tau       = self.compute_arm_torque(kin_out["dq"])
 
@@ -89,7 +100,7 @@ class Simulator:
                     kin_out["err_p"], twist_ref, twist_true)   # ← 直接用 twist_true
 
                 draw_scene(viewer, self.task, traj.pos)
-                robot.step(tau)
+                self.step(tau)
                 viewer.sync()
                 t += dt
                 step += 1
