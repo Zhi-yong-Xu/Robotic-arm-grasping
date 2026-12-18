@@ -1,0 +1,58 @@
+simulation:
+  model_path: "model/kuka/iiwa14.xml"
+  duration: null
+
+robot:
+  type: "iiwa14"
+  joint_names: ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"]
+  ee_site: "tool0"
+  # 从弯肘姿态启动，给抓取和放置路径留出工作空间。
+  initial_qpos: [-0.311848, 1.587508, -0.927350, 0.789105, -2.068348, -1.997609, 0.361694]
+
+task:
+  type: "panda_grasp"
+  finger_joints: ["gripper_joint1", "gripper_joint2"]
+  gripper_actuators: ["gripper"]
+  init_pos: [0.74, 0.0, 0.25]
+  place_pos: [0.74, -0.3, 0.01]
+  target_quat: [0.70710678, 0.0, 0.70710678, 0.0]
+  safe_lift_height: 0.15
+  grab_height: 0.0
+  pos_tol: 0.008
+  quat_tol: 0.08
+  gripper_wait_steps: 200
+  max_steps_per_phase: 5000
+  gripper_open: 0.044
+  gripper_close: 0.0
+  grip_friction: 0.75        # 夹持设计用有效摩擦系数
+  grip_safety_factor: 1.5    # 两指摩擦力相对于方块重量的余量
+  grip_min_force: 2.0        # 单指目标下限，N
+  grip_max_force: 80.0       # 单指允许的目标上限，N；超限不抓
+  max_grasp_retries: 3
+  randomize_xy: 0.02
+
+observer:
+  type: "none"
+
+kinematic_controller:
+  type: "velocity_pd"
+  kp: 5.0
+  damping: 1.0e-4
+  ee_vel_limit: [0.1, 1.5]
+  dls_lambda: 0.01
+  dls_eps: 1.0e-3
+  k_manip: 0.0
+
+dynamic_controller:
+  type: "dsc"
+  filter_gain: 20.0
+  kd: 100.0  # 增强关节速度反馈，减小进入放置时的下沉
+  tau_limit: [100.0, 150.0, 100.0, 100.0, 100.0, 100.0, 100.0]  # 5 kg 抬升时第二关节约需 110 N·m
+  ki: 250.0  # 关节速度误差积分增益
+  integral_torque_limit: 40.0  # 单关节积分力矩上限，N·m
+  integral_release_time_constant: 0.15  # 确认承托后的积分卸载时间常数，s
+  payload_mass: 0.0  # 关闭物体重力前馈；不影响方块质量或夹持力
+
+logging:
+  sample_every: 10
+  plot: false

@@ -1,0 +1,414 @@
+"""抓取状态机，输出末端位姿，并用接触力反馈控制夹爪。"""
+import math
+
+import mujoco
+import numpy as np
+
+from .registry import task_registry
+from .trajectory import TrajState
+
+
+class BaseTask:
+    def update(self, t, p_cur, q_cur) -> TrajState:
+        raise NotImplementedError
+
+    @property
+    def payload_compensation_active(self) -> bool:
+        """任务当前是否需要额外的物体重力前馈。"""
+        return False
+
+    @property
+    def arm_integral_mode(self) -> str:
+        """任务不使用分阶段积分时，保持控制器的普通积分行为。"""
+        return "track"
+
+    @property
+    def done(self) -> bool:
+        return False
+
+
+@task_registry.register("panda_grasp")  # 保留配置中的任务名；Panda 和 KUKA 共用。
+class PandaGraspTask(BaseTask):
+    (MOVE_TO_INIT, MOVE_TO_CUBE_ABOVE, OPEN_GRIPPER, MOVE_TO_GRAB_HEIGHT,
+     CLOSE_GRIPPER, VERIFY_GRASP, LIFT_CUBE, MOVE_TO_PLACE_ABOVE,
+     MOVE_TO_PLACE_HEIGHT, RELEASE_CUBE, RETREAT, MOVE_BACK_TO_INIT,
+     FINISHED, FAILED) = range(14)
+    _GRIP_READY_RATIO = 0.90
+    _PHASE_NAMES = ("初始位姿", "抓取点上方", "张爪", "下降抓取", "闭爪", "确认抓取",
+                    "抬升", "搬运", "下降放置", "释放", "垂直撤离", "返回初始位姿")
+
+    def __init__(self, robot, cfg: dict):
+        self.robot = robot
+        m, d = robot.model, robot.data
+        self.init_pos = np.asarray(cfg["init_pos"], dtype=float)
+        self.place_pos = np.asarray(cfg["place_pos"], dtype=float)
+        quat = np.asarray(cfg["target_quat"], dtype=float)
+        self.target_quat = quat / np.linalg.norm(quat)
+        self.lift_h = float(cfg.get("safe_lift_height", 0.15))
+        self.grab_h = float(cfg.get("grab_height", 0.0))
+        self.pos_tol = float(cfg.get("pos_tol", 0.008))
+        self.quat_tol = float(cfg.get("quat_tol", 0.08))
+        self.wait_steps = int(cfg.get("gripper_wait_steps", 200))
+        self.max_phase = int(cfg.get("max_steps_per_phase", 5000))
+        self.lift_duration_steps = int(cfg.get("lift_duration_steps", 250))
+        self.g_open = float(cfg.get("gripper_open", 0.04))
+        self.g_close = float(cfg.get("gripper_close", 0.0))
+        self.max_retry = int(cfg.get("max_grasp_retries", 3))
+
+        def steps(seconds):
+            return max(1, math.ceil(seconds / robot.dt))
+
+        self.stable_steps = steps(float(cfg.get("grasp_stable_s", 0.05)))
+        self.loss_steps = steps(float(cfg.get("grasp_loss_s", 0.05)))
+        self.verify_timeout = self.stable_steps + steps(1.5)
+        self.min_finger_force = float(cfg.get("min_finger_force", 0.5))
+        self.grip_friction = float(cfg.get("grip_friction", 0.75))
+        self.grip_safety_factor = float(cfg.get("grip_safety_factor", 1.5))
+        self.grip_min_force = float(cfg.get("grip_min_force", 2.0))
+        self.grip_max_force = float(cfg.get("grip_max_force", 80.0))
+        if not (all(map(math.isfinite, (self.grip_friction, self.grip_safety_factor,
+                                       self.grip_min_force, self.grip_max_force)))
+                and self.grip_friction > 0 and self.grip_safety_factor >= 1
+                and 0 < self.min_finger_force < self._GRIP_READY_RATIO * self.grip_min_force
+                and self.grip_min_force <= self.grip_max_force):
+            raise ValueError("夹持力参数无效：检查摩擦系数、安全系数和单指力上下限")
+        self.max_slip = float(cfg.get("max_grasp_slip", 0.008))
+        self.place_timeout = steps(float(cfg.get("place_timeout_s", 15.0)))
+        self.place_speed = float(cfg.get("place_speed", 0.02))
+        self.place_xy_tol = float(cfg.get("place_xy_tol", 0.012))
+        self.max_place_depth = float(cfg.get("max_place_depth", 0.010))
+        self.min_support_ratio = float(cfg.get("min_support_ratio", 0.9))
+        self.max_support_ratio = float(cfg.get("max_support_ratio", 1.2))
+        if not 0 < self.min_support_ratio < 1 < self.max_support_ratio < math.inf:
+            raise ValueError("承托力比例上下限必须跨过 1，且都为正的有限数")
+        self.place_still_speed = float(cfg.get("place_still_speed", 0.01))
+        self.release_steps = steps(0.2)
+        self.release_settle_steps = steps(0.1)
+
+        self.cube_bid = m.body("cube").id
+        jid = int(m.body_jntadr[self.cube_bid])
+        if jid < 0 or m.jnt_type[jid] != mujoco.mjtJoint.mjJNT_FREE:
+            raise ValueError("抓取物体 cube 必须使用 freejoint")
+        qadr = int(m.jnt_qposadr[jid])
+        rand_xy = float(cfg.get("randomize_xy", 0.0))
+        if rand_xy > 0:
+            d.qpos[qadr:qadr + 2] += np.random.uniform(-rand_xy, rand_xy, 2)
+
+        finger_jids = [m.joint(name).id for name in cfg["finger_joints"]]
+        self.finger_bids = tuple(int(m.jnt_bodyid[j]) for j in finger_jids)
+        if len(self.finger_bids) != 2 or len(set(self.finger_bids)) != 2:
+            raise ValueError("finger_joints 必须指定两个不同手指上的关节")
+        self.gripper_ids = [m.actuator(name).id for name in cfg["gripper_actuators"]]
+        if not self.gripper_ids or any(a < robot.n_arm for a in self.gripper_ids):
+            raise ValueError("gripper_actuators 必须指定夹爪执行器，不能覆盖机械臂执行器")
+        if not all(m.actuator_ctrllimited[a] for a in self.gripper_ids):
+            raise ValueError("夹爪位置执行器必须设置 ctrlrange")
+        self._gripper_ctrl_min = max(m.actuator_ctrlrange[a, 0] for a in self.gripper_ids)
+        self._gripper_ctrl_max = min(m.actuator_ctrlrange[a, 1] for a in self.gripper_ids)
+        if not self._gripper_ctrl_min < self.g_close < self.g_open <= self._gripper_ctrl_max:
+            raise ValueError("夹爪 ctrlrange 必须包含开闭位置，并留出闭合预紧余量")
+        self.ground_gid = m.geom(cfg.get("support_geom", "ground")).id
+        self.cube_gids = set(np.flatnonzero(m.geom_bodyid == self.cube_bid))
+        self._contact_force = np.zeros(6)
+        self._cube_velocity = np.zeros(6)
+        self._set_gripper(self.g_open)
+        mujoco.mj_forward(m, d)
+
+        self.phase = self.MOVE_TO_INIT
+        self.step_in_phase = 0
+        self.retries = 0
+        self.failure_reason = None
+        self._pos = self.init_pos.copy()
+        self._quat = self.target_quat.copy()
+        self._anchor = None
+        self._grasp_ref = None
+        self._lift_expected_z = None
+        self._stable = self._lost = 0
+        self._support_seen = False
+
+    def _cube_pos(self):
+        return self.robot.data.xpos[self.cube_bid]
+
+    def _cube_relative_pos(self, p_cur):
+        rotation = self.robot.data.site_xmat[self.robot.ee_site_id].reshape(3, 3)
+        return rotation.T @ (self._cube_pos() - p_cur)
+
+    @property
+    def cube_weight(self):
+        m = self.robot.model
+        return float(m.body_mass[self.cube_bid] * np.linalg.norm(m.opt.gravity))
+
+    @property
+    def grip_force_target(self):
+        """对称侧夹：两侧的切向摩擦力需要共同承担物体重量。"""
+        return max(self.grip_min_force, self.grip_safety_factor * self.cube_weight
+                   / (2 * self.grip_friction))
+
+    @property
+    def min_support_force(self):
+        return self.min_support_ratio * self.cube_weight
+
+    @property
+    def max_support_force(self):
+        return self.max_support_ratio * self.cube_weight
+
+    def _set_gripper(self, val):
+        self._gripper_ref = float(np.clip(val, self._gripper_ctrl_min, self._gripper_ctrl_max))
+        self.robot.data.ctrl[self.gripper_ids] = self._gripper_ref
+
+    def _regulate_grip(self, left_force, right_force, target):
+        # 调整位置伺服的预紧指令，不改关节行程。两指机械耦合时仍取较弱一侧。
+        error = target - min(left_force, right_force)
+        # 接触明显不对称时，如果强侧已超限就卸力，不继续压弱侧。
+        strong_side_margin = self.grip_max_force - max(left_force, right_force)
+        rate = np.clip(0.010 * min(error, strong_side_margin), -0.12, 0.12)
+        self._set_gripper(self._gripper_ref - self.robot.dt * rate)
+
+    def _reached(self, p_cur, q_cur):
+        if np.linalg.norm(p_cur - self._pos) > self.pos_tol:
+            return False
+        err = np.zeros(3)
+        mujoco.mju_subQuat(err, self._quat, q_cur)
+        return np.linalg.norm(err) < self.quat_tol
+
+    def _contact_loads(self):
+        """分别返回两指对方块的法向力，以及支撑面对方块的向上法向力。"""
+        m, d = self.robot.model, self.robot.data
+        left, right = self.finger_bids
+        forces = [0.0, 0.0, 0.0]
+        for i, contact in enumerate(d.contact):
+            if contact.geom1 in self.cube_gids:
+                other, normal_sign = contact.geom2, -1
+            elif contact.geom2 in self.cube_gids:
+                other, normal_sign = contact.geom1, 1
+            else:
+                continue
+            body = m.geom_bodyid[other]
+            if body == left or body == right:
+                mujoco.mj_contactForce(m, d, i, self._contact_force)
+                forces[int(body == right)] += self._contact_force[0]
+            elif other == self.ground_gid:
+                mujoco.mj_contactForce(m, d, i, self._contact_force)
+                forces[2] += self._contact_force[0] * max(0.0, normal_sign * contact.frame[2])
+        return forces
+
+    def _next(self, phase=None):
+        self.phase = self.phase + 1 if phase is None else phase
+        self.step_in_phase = 0
+        self._anchor = None
+        self._stable = 0
+        self._support_seen = False
+
+    def _fail(self, reason, p_cur, q_cur, holding):
+        self.failure_reason = reason
+        self._pos, self._quat = p_cur.copy(), q_cur.copy()
+        if not holding:
+            self._set_gripper(self.g_open)  # 中止时保留最后的夹持命令，避免自动卸力。
+        self._next(self.FAILED)
+        print(f"[GraspTask] 任务中止：{reason}；原位保持，停止搬运")
+
+    def _retry(self, p_cur, q_cur, reason):
+        self.retries += 1
+        if self.retries >= self.max_retry:
+            # 可能还有单侧接触，保持现场，不移动或自动松爪。
+            self._fail(reason, p_cur, q_cur, holding=True)
+        else:
+            self._set_gripper(self.g_open)
+            self._next(self.MOVE_TO_CUBE_ABOVE)
+            print(f"[GraspTask] {reason}，重新定位 ({self.retries}/{self.max_retry})")
+
+    def _supported_at_place(self, support):
+        """方块中心在目标范围内，且由支撑面稳定承托。"""
+        if not self.min_support_force <= support <= self.max_support_force:
+            return False
+        xy_error = np.linalg.norm(self._cube_pos()[:2] - self.place_pos[:2])
+        if not xy_error <= self.place_xy_tol:
+            return False
+        r = self.robot
+        mujoco.mj_objectVelocity(r.model, r.data, mujoco.mjtObj.mjOBJ_BODY,
+                                  self.cube_bid, self._cube_velocity, 0)
+        return bool(np.linalg.norm(self._cube_velocity[3:]) <= self.place_still_speed)
+
+    @property
+    def placement_confirmed(self) -> bool:
+        """松爪后仍满足放置条件才点亮方框；物块移出后取消确认。"""
+        return (self.phase in (self.RETREAT, self.MOVE_BACK_TO_INIT, self.FINISHED)
+                and self._supported_at_place(self._contact_loads()[2]))
+
+    def _place(self, p_cur, q_cur, support):
+        """逐步下降；触地后用承托反馈调整高度，不靠位置到位松爪。"""
+        r = self.robot
+        if self._anchor is None:
+            self._anchor = p_cur.copy()
+        z_min = self.place_pos[2] - self.max_place_depth
+        z = self._anchor[2]
+        if not self._support_seen and support >= max(0.05, 0.05 * self.cube_weight):
+            self._support_seen = True
+            # 跟踪存在滞后，先把期望高度改成当前实测高度，撤掉积累的下压指令。
+            z = p_cur[2]
+        if self._support_seen:
+            # 接触后让支撑面逐步承担物体全重；力过大时向上卸载。
+            goal = self.cube_weight
+            relative_error = (support - goal) / max(1.0, self.cube_weight)
+            z += r.dt * np.clip(0.004 * relative_error, -0.003, 0.015)
+        else:
+            # 接近预计的放置高度时减速，避免撞击支撑面。
+            speed = self.place_speed if p_cur[2] > self.place_pos[2] + 0.025 else min(self.place_speed, 0.006)
+            z -= r.dt * speed
+        self._anchor[2] = max(z_min, z)
+        self._pos = np.r_[self.place_pos[:2], self._anchor[2]]
+
+        if support < self.min_support_force and z < z_min and (p_cur[2] <= z_min + 0.001 or self._support_seen):
+            self._fail("达到放置下降限制，但承托力不足", p_cur, q_cur, holding=True)
+            return
+        self._stable = self._stable + 1 if self._supported_at_place(support) else 0
+        if self._stable >= self.stable_steps:
+            print(f"[GraspTask] 放置面已承托方块 ({support:.2f} N)，开始松爪")
+            self._release_ref = self._gripper_ref
+            self._next(self.RELEASE_CUBE)
+
+    def update(self, t, p_cur, q_cur) -> TrajState:
+        ph = self.phase
+        carrying = ph in (self.LIFT_CUBE, self.MOVE_TO_PLACE_ABOVE, self.MOVE_TO_PLACE_HEIGHT)
+        if ph in (self.FINISHED, self.FAILED):
+            return self._trajectory()
+        self.step_in_phase += 1
+        phase_limit = self.place_timeout if ph == self.MOVE_TO_PLACE_HEIGHT else self.max_phase
+        if self.step_in_phase > phase_limit:
+            self._fail(f"{self._PHASE_NAMES[ph]}超时", p_cur, q_cur,
+                       holding=carrying or ph in (self.CLOSE_GRIPPER, self.VERIFY_GRASP, self.RELEASE_CUBE))
+            return self._trajectory()
+
+        if carrying or ph in (self.CLOSE_GRIPPER, self.VERIFY_GRASP):
+            left_force, right_force, support = self._contact_loads()
+            min_force = min(left_force, right_force)
+            target_force = self.grip_force_target
+            if target_force > self.grip_max_force:
+                self._fail(f"所需单指夹持力 {target_force:.2f} N 超过上限 {self.grip_max_force:.2f} N",
+                           p_cur, q_cur, holding=ph != self.CLOSE_GRIPPER)
+                return self._trajectory()
+            if carrying:
+                slip = np.linalg.norm(self._cube_relative_pos(p_cur) - self._grasp_ref)
+                insufficient = min_force < max(self.min_finger_force, 0.5 * target_force)
+                self._lost = self._lost + 1 if insufficient or slip > self.max_slip else 0
+                if self._lost >= self.loss_steps:
+                    self._fail(f"夹持不稳（双指 {left_force:.2f}/{right_force:.2f} N，滑移 {1000 * slip:.1f} mm）",
+                               p_cur, q_cur, holding=True)
+                    return self._trajectory()
+                self._regulate_grip(left_force, right_force, target_force)
+
+        if ph == self.MOVE_TO_INIT:
+            self._set_gripper(self.g_open)
+            self._pos = self.init_pos.copy()
+            if self._reached(p_cur, q_cur):
+                self._next()
+
+        elif ph == self.MOVE_TO_CUBE_ABOVE:
+            self._set_gripper(self.g_open)
+            if self._anchor is None:
+                self._anchor = self._cube_pos() + np.array([0, 0, self.lift_h])
+            self._pos = self._anchor
+            if self._reached(p_cur, q_cur):
+                self._next()
+
+        elif ph == self.OPEN_GRIPPER:
+            self._set_gripper(self.g_open)
+            if self.step_in_phase * self.robot.dt >= 0.1:
+                self._next()
+
+        elif ph == self.MOVE_TO_GRAB_HEIGHT:
+            if self._anchor is None:
+                self._anchor = self._cube_pos() + np.array([0, 0, self.grab_h])
+            self._pos = self._anchor
+            if self._reached(p_cur, q_cur):
+                self._next()
+
+        elif ph == self.CLOSE_GRIPPER:
+            blend = min(1.0, self.step_in_phase / self.wait_steps)
+            self._set_gripper(self.g_open + (self.g_close - self.g_open) * blend)
+            if min_force >= self.min_finger_force or self.step_in_phase >= self.wait_steps:
+                self._next()
+
+        elif ph == self.VERIFY_GRASP:
+            force_ready = (min_force >= self._GRIP_READY_RATIO * target_force
+                           and max(left_force, right_force) <= self.grip_max_force)
+            self._stable = self._stable + 1 if force_ready else 0
+            if self._stable >= self.stable_steps:
+                self._grasp_ref = self._cube_relative_pos(p_cur)
+                self._lift_expected_z = self._cube_pos()[2] + 0.7 * self.lift_h
+                self._lost = 0
+                print(f"[GraspTask] 双指夹稳（{left_force:.2f}/{right_force:.2f} N，"
+                      f"单指目标 {target_force:.2f} N），开始抬升")
+                self._next()
+            elif self.step_in_phase >= self.verify_timeout:
+                self._retry(p_cur, q_cur, f"夹持力未稳定达标（双指 {left_force:.2f}/{right_force:.2f} N，"
+                                         f"单指目标 {target_force:.2f} N）")
+            else:
+                self._regulate_grip(left_force, right_force, target_force)
+
+        elif ph == self.LIFT_CUBE:
+            if self._anchor is None:
+                self._anchor = p_cur.copy()
+            s = min(1.0, self.step_in_phase / self.lift_duration_steps)
+            self._pos = self._anchor + np.array([0, 0, self.lift_h * (10*s**3 - 15*s**4 + 6*s**5)])
+            if s >= 1.0 and self._reached(p_cur, q_cur):
+                if self._cube_pos()[2] >= self._lift_expected_z and self._lost == 0:
+                    self._next()
+                elif self._cube_pos()[2] < self._lift_expected_z:
+                    self._fail("夹爪升高，但方块未随动", p_cur, q_cur, holding=True)
+
+        elif ph == self.MOVE_TO_PLACE_ABOVE:
+            self._pos = self.place_pos + np.array([0, 0, self.lift_h])
+            if self._reached(p_cur, q_cur):
+                self._next()
+
+        elif ph == self.MOVE_TO_PLACE_HEIGHT:
+            self._place(p_cur, q_cur, support)
+
+        elif ph == self.RELEASE_CUBE:
+            blend = min(1.0, self.step_in_phase / self.release_steps)
+            self._set_gripper(self._release_ref + (self.g_open - self._release_ref) * blend)
+            if self.step_in_phase >= self.release_steps + self.release_settle_steps:
+                self._next()
+
+        elif ph == self.RETREAT:
+            self._set_gripper(self.g_open)
+            self._pos = self.place_pos + np.array([0, 0, self.lift_h])
+            if self._reached(p_cur, q_cur):
+                self._next()
+
+        elif ph == self.MOVE_BACK_TO_INIT:
+            self._set_gripper(self.g_open)
+            self._pos = self.init_pos.copy()
+            if self._reached(p_cur, q_cur):
+                print("[GraspTask] 抓放完成，已返回初始位姿")
+                self._next()
+
+        return self._trajectory()
+
+    def _trajectory(self):
+        return TrajState(self._pos.copy(), self._quat.copy(), None, None, None)
+
+    @property
+    def payload_compensation_active(self) -> bool:
+        # 夹稳后抬升、搬运时补偿；一进入下降放置就退出。
+        return self.phase in (self.LIFT_CUBE, self.MOVE_TO_PLACE_ABOVE)
+
+    @property
+    def arm_integral_mode(self) -> str:
+        if self.phase in (self.LIFT_CUBE, self.MOVE_TO_PLACE_ABOVE, self.MOVE_TO_PLACE_HEIGHT):
+            return "track"
+        if self.phase in (self.RELEASE_CUBE, self.RETREAT, self.MOVE_BACK_TO_INIT):
+            # 仅在承托确认、进入 RELEASE_CUBE 后才逐渐卸掉积分力矩。
+            return "decay"
+        if self.phase == self.FAILED:
+            return "hold"  # 原地保持时，不继续积累，也不突然撤掉承重力矩。
+        return "reset"
+
+    @property
+    def done(self):
+        return self.phase in (self.FINISHED, self.FAILED)
+
+    @property
+    def succeeded(self):
+        return self.phase == self.FINISHED

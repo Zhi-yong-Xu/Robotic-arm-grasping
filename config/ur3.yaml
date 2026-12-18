@@ -1,0 +1,56 @@
+simulation:
+  model_path: "model/ur3/ur3.xml"
+  duration: null
+
+robot:
+  type: "ur3"
+  joint_names: ["shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint", "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"]
+  ee_site: "grasp_tcp"
+  # 抓取点上方的弯肘解；夹爪的局部 +X 朝下，沿世界 X 方向开合。
+  initial_qpos: [-0.0372976, -1.3999130, 1.2117052, -1.3825886, -1.5707963, 3.1050839]
+
+task:
+  type: "panda_grasp"
+  finger_joints: ["joint7", "joint8"]
+  gripper_actuators: ["gripper"]
+  init_pos: [0.10, -0.34, 0.21]
+  place_pos: [-0.10, -0.34, 0.010]
+  target_quat: [0.5, 0.5, 0.5, -0.5]
+  safe_lift_height: 0.12
+  grab_height: 0.0
+  pos_tol: 0.004
+  quat_tol: 0.05
+  gripper_wait_steps: 250
+  gripper_open: 0.032
+  gripper_close: 0.0
+  grip_friction: 0.75
+  grip_safety_factor: 1.5
+  grip_min_force: 2.0
+  grip_max_force: 8.0
+  randomize_xy: 0.012
+
+observer:
+  type: "none"
+
+kinematic_controller:
+  type: "velocity_pd"
+  kp: 5.0
+  damping: 1.0e-4
+  ee_vel_limit: [0.1, 1.0]
+  dls_lambda: 0.01
+  dls_eps: 0.001
+  k_manip: 0.0
+
+dynamic_controller:
+  type: "dsc"
+  filter_gain: 20.0
+  kd: 100.0
+  tau_limit: 50.0
+  ki: 250.0
+  integral_torque_limit: 10.0
+  integral_release_time_constant: 0.15
+  payload_mass: 0.0
+
+logging:
+  sample_every: 10
+  plot: false

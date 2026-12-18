@@ -1,0 +1,58 @@
+simulation:
+  model_path: "model/panda/panda.xml"
+  duration: null
+
+robot:
+  type: "panda"
+  joint_names: ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"]
+  ee_site: "gripper"
+  # 用初始目标对应的弯肘关节解，避免从全零解出发的下降路径碰撞。
+  initial_qpos: [0.0, 0.2387735, 0.0, -1.9730653, 0.0, 2.2118389, 0.7853982]
+
+task:
+  type: "panda_grasp"
+  finger_joints: ["finger_joint1", "finger_joint2"]
+  gripper_actuators: ["finger1_act", "finger2_act"]
+  init_pos: [0.6, 0.0, 0.25]
+  place_pos: [0.6, -0.3, 0.01]
+  target_quat: [0.0, 1.0, 0.0, 0.0]
+  safe_lift_height: 0.15
+  grab_height: 0.0
+  pos_tol: 0.008
+  quat_tol: 0.08
+  gripper_wait_steps: 200
+  max_steps_per_phase: 5000
+  gripper_open: 0.04
+  gripper_close: 0.0
+  grip_friction: 0.75        # 夹持设计用有效摩擦系数
+  grip_safety_factor: 1.5    # 两指摩擦力相对于方块重量的余量
+  grip_min_force: 2.0        # 单指目标下限，N
+  grip_max_force: 80.0       # 单指允许的目标上限，N；超限不抓
+  max_grasp_retries: 3
+  randomize_xy: 0.03
+
+observer:
+  type: "none"
+
+kinematic_controller:
+  type: "velocity_pd"
+  kp: 5.0
+  damping: 1.0e-4
+  ee_vel_limit: [0.1, 1.5]
+  dls_lambda: 0.01
+  dls_eps: 1.0e-3
+  k_manip: 0.0
+
+dynamic_controller:
+  type: "dsc"
+  filter_gain: 20.0
+  kd: 250.0  # 增强关节速度反馈，减小进入放置时的下沉
+  tau_limit: 100.0
+  ki: 500.0  # 关节速度误差积分增益
+  integral_torque_limit: 40.0  # 单关节积分力矩上限，N·m
+  integral_release_time_constant: 0.15  # 确认承托后的积分卸载时间常数，s
+  payload_mass: 0.0  # 关闭物体重力前馈；不影响方块质量或夹持力
+
+logging:
+  sample_every: 10
+  plot: false
