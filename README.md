@@ -1,199 +1,170 @@
-# MuJoCo 双指抓取与放置
+# MuJoCo 双指抓放：Franka Panda、KUKA iiwa14、UR3
 
-**Franka Panda · KUKA iiwa14 · UR3 · 双指抓放仿真**
+三台机械臂共用同一套抓放状态机：从静止的自由方块取件，夹稳后抬升和搬运，确认地面承托后松爪。控制分为三层：**状态机给末端目标，微分逆运动学给关节速度，动态面控制给关节力矩**。夹爪由独立的双指接触力反馈控制。
 
-Panda、KUKA iiwa14 和 UR3 共用一套抓放状态机，在 MuJoCo 中完成夹取、抬升、搬运、放置与回位。Panda 和 KUKA 默认抓放 5 kg 方块，UR3 默认抓放 100 g 方块。夹爪根据方块重量计算目标夹持力，机械臂以微分逆运动学跟踪末端位姿，并通过关节速度误差积分校正负载造成的偏差。演示中开启积分，关闭物体重力前馈（`payload_mass: 0.0`）。
-
-[视频演示](#视频演示) · [快速启动](#快速启动) · [放置区与判定](#放置区与判定) · [代码架构](#代码架构) · [参数配置](#参数配置) · [抓放状态机](#抓放状态机) · [控制公式](#控制公式) · [仿真验证](#仿真验证)
-
-## 视频演示
-
-| 机械臂 | 方块质量 | 时长 | 视频 |
-| --- | --- | --- | --- |
-| Franka Panda | 5 kg | 25.7 秒 | [观看完整视频（MP4）](docs/videos/panda-grasp-simulation.mp4) |
-| KUKA iiwa14 | 5 kg | 27.2 秒 | [观看完整视频（MP4）](docs/videos/kuka-grasp-simulation.mp4) |
-| UR3 | 100 g | 21.7 秒 | [观看完整视频（MP4）](docs/videos/ur3-grasp-simulation.mp4) |
-
-三段视频均用当前配置在 MuJoCo 中录制（1280 × 720，30 fps）。画面同步显示全景、夹爪特写、任务阶段、双指法向力与地面承托力。放置方框在松爪后确认放置成功时由青色变为亮绿色，片尾保留放置结果。
+[快速启动](#快速启动) · [演示视频](#演示视频) · [理论与代码入口](#理论与代码入口) · [如何修改-yaml](#如何修改-yaml) · [调试建议](#调试建议)
 
 ## 快速启动
 
-以下命令在项目根目录的 PowerShell 中执行。演示已在 Python 3.10 和 MuJoCo 3.11.0 环境验证，图形运行需要能打开 MuJoCo Viewer 的桌面环境。
+在仓库根目录运行。示例环境为 Python 3.10、MuJoCo 3.11.0，图形界面需要可用的桌面环境。
 
 ```powershell
 python -m pip install mujoco==3.11.0 numpy scipy pyyaml matplotlib
 
-# Panda：5 kg 方块抓放
-python main.py --config config/panda.yaml
-
-# KUKA iiwa14：5 kg 方块抓放
-python main.py --config config/kuka.yaml
-
-# UR3：100 g 方块抓放
-python main.py --config config/ur3.yaml
+python main.py --config config/panda.yaml   # Panda：5 kg
+python main.py --config config/kuka.yaml    # KUKA iiwa14：5 kg
+python main.py --config config/ur3.yaml     # UR3：100 g
 ```
 
-每次启动自动执行一轮抓放，控制台会报告夹稳、承托确认、回位完成或任务中止。`simulation.duration` 设置 Viewer 的仿真运行时长；设为 `null` 则一直运行到关闭窗口。
+`python main.py` 默认运行 Panda。每次启动执行一轮抓放；`simulation.duration: null` 时窗口会保留，关闭窗口即可退出。直接打开模型 XML 不会启动项目控制器。
 
+## 演示视频
 
+| 机械臂 | 仿真方块质量 | 完整视频 |
+| --- | ---: | --- |
+| Franka Panda | 5 kg | [MP4 · 25.7 秒](docs/videos/panda-grasp-simulation.mp4) |
+| KUKA iiwa14 | 5 kg | [MP4 · 27.2 秒](docs/videos/kuka-grasp-simulation.mp4) |
+| UR3 | 100 g | [MP4 · 21.7 秒](docs/videos/ur3-grasp-simulation.mp4) |
 
-## 放置区与判定
+视频显示任务阶段、双指法向力和地面承托力。青色方框是目标区域；松爪后，方块仍在目标容差内并由地面稳定承托时变为亮绿色。方块移出容差或离地会恢复青色。方框不参与碰撞。重量与性能数据仅代表本仿真，不是真机负载额定值。
 
-Panda、KUKA iiwa14 和 UR3 启动后，Viewer 会在地面上绘制目标方框。方框中心取各自 YAML 的 `task.place_pos` 的 X、Y 坐标；修改这两个值，放置点与方框会一起移动。
+## 理论与代码入口
 
-| 方框颜色 | 含义 |
+**执行顺序：** [main.py](main.py) 解析 `--config` → [`load_config()`](src/config.py#L6) 加载 YAML → [Simulator.run()](src/simulation.py#L62) 更新 MuJoCo 状态 → 状态机输出末端目标及夹爪指令 → 运动学求期望关节速度 → 动力学求力矩 → [BaseRobot.step()](src/robot.py#L58) 写入执行器并步进。
+
+以下公式都用纯文本表示，不依赖 LaTeX 渲染。`^T` 表示转置，`norm()` 表示欧氏范数，`clip(x, lo, hi)` 表示限幅；`dt` 是 MuJoCo 的仿真步长，`k` 是当前步。
+
+### 1. 抓放状态机：决定何时移动、夹紧和松爪
+
+**代码入口：** [PandaGraspTask.update()](src/task.py#L270)。`panda_grasp` 是历史注册名，Panda、KUKA 和 UR3 都用它。
+
+| 阶段 | 切换依据 |
 | --- | --- |
-| **青色** | 标出目标区域，当前尚未确认放置成功。 |
-| **亮绿色** | 已松爪，方块中心与目标的水平距离不超过 `place_xy_tol`（默认 12 mm）、方块速度足够低，且地面承托力达标。 |
+| `MOVE_TO_INIT` → `MOVE_TO_CUBE_ABOVE` → `OPEN_GRIPPER` | 到达初始位姿，再到方块上方；张爪等待 0.1 秒。 |
+| `MOVE_TO_GRAB_HEIGHT` → `CLOSE_GRIPPER` → `VERIFY_GRASP` | 下降到抓取高度并满足位姿容差；闭爪指令按步线性变化。双指初步接触或闭合斜坡走完后，转入力反馈确认。 |
+| `VERIFY_GRASP` → `LIFT_CUBE` | 双指法向力连续达标才抬升。确认超时会尝试重新定位，达到失败次数上限则中止。 |
+| `LIFT_CUBE` → `MOVE_TO_PLACE_ABOVE` → `MOVE_TO_PLACE_HEIGHT` | 确认方块随夹爪升高，再横向搬运；监测夹持力与物体相对夹爪的滑移。 |
+| `MOVE_TO_PLACE_HEIGHT` → `RELEASE_CUBE` | 下降到承托面，位置、速度和承托力连续达标才松爪，不靠末端 Z 到位直接松爪。 |
+| `RELEASE_CUBE` → `RETREAT` → `MOVE_BACK_TO_INIT` → `FINISHED` | 逐步张爪，垂直撤离并回到初始位姿。抬升或搬运异常时进入 `FAILED`，保持最后的夹爪指令，不自动松爪。 |
 
-绿色表示当前状态：如果方块被抬离地面或被推到容差外，方框会恢复青色。方框只用于显示，不参与碰撞；是否放置成功以状态机的中心距离、速度和承托力判定为准，而不是只看方块是否落在方框内。
+当前抓取阶段进入时记录方块位置，不做移动目标跟踪。位姿到达由 [`_reached()`](src/task.py#L167) 判定；要修改状态切换规则，先看 `update()`，而不是修改力矩控制器。
 
-## 代码架构
+### 2. 微分逆运动学：从末端位姿误差求关节速度
 
-```mermaid
-flowchart LR
-    C["YAML"] --> S["Simulator"]
-    S --> T["抓放状态机"]
-    T -->|末端目标位姿| K["微分逆运动学"]
-    K -->|期望关节速度| D["DSC 与速度误差积分"]
-    T -->|积分模式| D
-    D -->|关节力矩| M["MuJoCo"]
-    T -->|夹爪位置指令| M
-    M -->|方块位姿与接触力| T
-    M -->|末端位姿与雅可比| K
-    M -->|关节速度与动力学量| D
+**代码入口：** [`VelocityPDController.compute()`](src/kinematic_controller.py#L89)；世界系姿态误差见 [`orientation_error_world()`](src/kinematic_controller.py#L20)，雅可比见 [`BaseRobot.ee_jacobian()`](src/robot.py#L71)。
+
+```text
+e_p = p_des - p_ee
+e_R = rotvec(Q_des * inverse(Q_ee))
+xi_cmd = limit_twist(xi_ref + kp * [e_p; e_R])
+J_inv = J^T * solve(J * J^T + lambda_sq * I, I)
+dq_des = J_inv * xi_cmd
 ```
 
-| 入口与模块 | 职责 |
+`Q` 是 `[w, x, y, z]` 四元数，`*` 在姿态误差式中表示四元数乘法。将误差四元数从左侧乘到当前姿态可得到目标姿态；将其转成世界系旋转向量后，与世界系几何雅可比 `J` 一起使用。末端速度向量按 `[线速度; 角速度]` 排列。`limit_twist` 分别限制这两部分的范数，**不是关节限速**。三套抓放配置均用 [`NullObserver`](src/observer.py#L89)，所以 `xi_ref = 0`，运动仍由位姿误差驱动。
+
+阻尼最小二乘用于减轻奇异位姿附近的速度放大。令 `sigma_min` 为 `J` 的最小奇异值：当 `sigma_min < dls_eps` 时，`lambda_sq = dls_lambda^2 * (1 - (sigma_min / dls_eps)^2)`；否则阻尼为零。设 `dls_lambda: 0.0` 会改用 NumPy 伪逆。当前 `k_manip: 0.0`，未启用可操作度零空间项。
+
+### 3. 动态面控制：从期望关节速度求关节力矩
+
+**代码入口：** [`DSCController.compute()`](src/dynamic_controller.py#L114)；[`BaseRobot.arm_mass_matrix()`](src/robot.py#L84) 提供质量矩阵，[`BaseRobot.bias_torque`](src/robot.py#L45) 提供偏置力矩。
+
+把接触等未单独建模的影响归入 `tau_ext`，机械臂侧的动力学可写为 `M_arm * ddq + bias = tau + passive + tau_ext`。控制器用 `bias - passive` 抵消已知项，再用 `M_arm` 把期望的加速度修正换算成力矩：
+
+```text
+e_v        = dq_des - dq
+d_alpha    = filter_gain * (dq_des - alpha[k])
+alpha[k+1] = alpha[k] + dt * d_alpha
+
+tau_base   = bias - passive + M_arm * (d_alpha + kd * e_v) + tau_payload
+tau_cmd    = clip(tau_base + tau_I[k+1], -tau_limit, tau_limit)
+```
+
+`dq` 是实际关节速度，`M_arm` 是 MuJoCo 质量矩阵的机械臂子块。`bias` 仍包含机械臂自身的重力、科氏和离心项，`passive` 是被动力矩。`d_alpha` 是速度指令一阶滤波器的导数，用作加速度项。
+
+**物体重力、负载前馈和积分是三回事：** 方块质量在 XML 中，始终参与仿真；`payload_mass: 0.0` 只关闭额外的物体重力前馈。若设为正值，[`_calc_payload_torque()`](src/dynamic_controller.py#L30) 按 `tau_payload = -J_linear^T * (payload_mass * g_ff)` 计算，代码中的 `g_ff = [0, 0, -9.81]`。状态机只在抬升和横向搬运阶段允许这一前馈，下降放置时关闭。
+
+**积分入口：** [`DSCController._update_integral()`](src/dynamic_controller.py#L97)；积分模式由 [`PandaGraspTask.arm_integral_mode`](src/task.py#L398) 通过 [`Simulator.compute_arm_torque()`](src/simulation.py#L56) 传入。
+
+```text
+delta_tau_I = dt * ki * M_arm * e_v
+tau_I[k+1]  = clip(tau_I[k] + allowed(delta_tau_I), -I_limit, I_limit)
+```
+
+积分状态 `tau_I` 的单位是 N·m，`I_limit` 对应 `integral_torque_limit`。`allowed()` 是上式对抗饱和逻辑的简写：它按各关节剩余力矩限制增量，但允许反向积分退出饱和。夹稳前清零，抬升、搬运、下降放置时积分。松爪及回位阶段按 `exp(-dt / integral_release_time_constant)` 逐步卸载；任务中止时冻结。它校正负载造成的速度跟踪偏差，**不是**直接给末端位置误差加积分。
+
+### 4. 夹持与承托：分开确认“夹稳”和“放稳”
+
+**夹持代码入口：** [`grip_force_target`](src/task.py#L142)、[`_contact_loads()`](src/task.py#L174) 和 [`_regulate_grip()`](src/task.py#L159)。理想对称侧夹由两指的摩擦力共同承担重量，力目标按每一指计算：
+
+```text
+W        = mass_cube * norm(gravity)
+F_target = max(grip_min_force, grip_safety_factor * W / (2 * grip_friction))
+```
+
+Panda/KUKA 的 5 kg 方块目标为 **49.05 N/指**；UR3 的 100 g 方块受下限约束，目标为 **2 N/指**。若计算值超过 `grip_max_force`，任务中止而不是把目标截断后强行抬升。夹稳要求较弱一指至少达到目标的 90%、较强一指不超过上限，并持续 `grasp_stable_s`。力反馈调节的是位置执行器的预紧指令，`grip_friction` 用于估算夹持力，不会改变 MJCF 的物理接触摩擦系数。
+
+**放置代码入口：** [`_place()`](src/task.py#L238) 先逐步下降，接触后用承托力微调高度；[`_supported_at_place()`](src/task.py#L220) 检查以下三项。
+
+```text
+norm(cube_xy - place_xy) <= place_xy_tol
+norm(cube_linear_velocity) <= place_still_speed
+min_support_ratio * W <= support_force <= max_support_ratio * W
+```
+
+三项连续达标 `grasp_stable_s` 后才进入松爪状态。松爪完成后，[`placement_confirmed`](src/task.py#L233) 继续检查实际状态，[`draw_scene()`](src/visualization.py#L35) 根据结果更新方框颜色。这不是简单地判断“方块是否在方框内”。
+
+## 如何修改 YAML
+
+先复制对应配置到 `config/` 再修改，例如 `Copy-Item config/panda.yaml config/panda-custom.yaml`，用 `python main.py --config config/panda-custom.yaml` 启动。例如，想让 Panda 每次从同一位置取件，并把放置点移到 Y = -0.25 m，只需在副本中修改已有的 `task` 区块：
+
+```yaml
+task:
+  # 保留 task 下的其他字段，只替换以下两项
+  randomize_xy: 0.0
+  place_pos: [0.60, -0.25, 0.01]
+```
+
+不要把片段当成完整配置，也不要另建第二个 `task:`。要改其他机械臂，先从各自的配置复制；三台机器人的末端 site、关节顺序和安全高度不同。
+
+| 配置 | 控制点 `ee_site` | 初始末端 `init_pos`（m） | `place_pos`（m） | `safe_lift_height`（m） |
+| --- | --- | --- | --- | ---: |
+| [Panda](config/panda.yaml) | `gripper` | `[0.60, 0.00, 0.25]` | `[0.60, -0.30, 0.01]` | 0.15 |
+| [KUKA](config/kuka.yaml) | `tool0` | `[0.74, 0.00, 0.25]` | `[0.74, -0.30, 0.01]` | 0.15 |
+| [UR3](config/ur3.yaml) | `grasp_tcp` | `[0.10, -0.34, 0.21]` | `[-0.10, -0.34, 0.01]` | 0.12 |
+
+### 先改位置、重量或摆放容差
+
+| 想改变什么 | 改哪里 | 注意事项 |
+| --- | --- | --- |
+| 放置位置 | `task.place_pos` | 前两项是世界系 X、Y；末项是名义放置高度，不是地面标高。平地上优先只改 X、Y，例如 Panda 从 `[0.60, -0.30, 0.01]` 改为 `[0.60, -0.25, 0.01]`。放置点和方框会一起移动。 |
+| 方块起点与随机范围 | MJCF 中 `body name="cube"` 的 `pos`；`task.randomize_xy` | `randomize_xy` 是 X、Y 各自的初始随机偏移上限（m）；设为 `0` 固定开局位置，但方块仍可自由运动。 |
+| 抬升或取件高度 | `task.safe_lift_height`、`task.grab_height` | 前者决定安全高度与抬升量，后者是抓取时相对方块中心的 Z 偏置（m）。增高前检查机械臂可达性。 |
+| 初始位姿与抓取朝向 | `task.init_pos`、`task.target_quat`、`robot.initial_qpos` | `target_quat` 是非零的 `[w, x, y, z]`，代码会归一化。`initial_qpos` 是各关节初始角（rad），需与 `joint_names` 顺序及初始末端位姿匹配。不要在机器人之间直接复制初始角或四元数。 |
+| 物体实际质量 | [Panda XML](model/panda/panda.xml#L257)、[KUKA XML](model/kuka/iiwa14.xml#L161) 或 [UR3 XML](model/ur3/ur3.xml#L208) 中 `cube` 的 `<geom mass="...">`（kg） | 保留 `<freejoint/>`。若要做对照，可在模型原目录复制 XML 并在 YAML 改 `simulation.model_path`，以保留相对的网格和 include 路径。不要用 `payload_mass` 代替真实质量。 |
+
+### 再调抓取、放置或控制参数
+
+| YAML 区块与参数 | 含义和修改建议 |
 | --- | --- |
-| [main.py](main.py)、[src/config.py](src/config.py)、[src/registry.py](src/registry.py) | 读取命令行和 YAML，按 `type` 从注册表选用组件。 |
-| [src/simulation.py](src/simulation.py)、[src/robot.py](src/robot.py) | 调度仿真循环，读取状态与动力学量，将指令写入执行器并推进仿真。 |
-| [src/task.py](src/task.py) | 生成末端位姿目标、调节夹爪、检测滑移和支撑承托、调度积分状态。 |
-| [src/visualization.py](src/visualization.py) | 绘制放置方框和末端目标点，并根据状态机的放置判定更新颜色。 |
-| [src/kinematic_controller.py](src/kinematic_controller.py)、[src/dynamic_controller.py](src/dynamic_controller.py) | 解算期望关节速度，计算关节力矩。 |
-| [src/observer.py](src/observer.py)、[src/trajectory.py](src/trajectory.py) | 定义末端目标状态和参考速度接口。抓放配置用 `observer.type: none`，参考速度为零。 |
-| [model/](model/)、[tests/](tests/)、[docs/videos/](docs/videos/) | 机器人及场景模型、无界面回归测试、抓放录屏。 |
+| `simulation.model_path`、`duration` | 配置放在 `config/` 时，相对模型路径以仓库根目录为基准。`duration` 为仿真秒数，设得太短会在放置前结束。 |
+| `robot` 与 `task.type` | `robot.type`、`joint_names` 和 `ee_site` 需与模型匹配；前 `len(joint_names)` 个执行器必须是机械臂的力矩执行器，且顺序与 `joint_names` 一致；夹爪执行器排在其后。`task.type` 保留 `panda_grasp`。 |
+| `task.finger_joints`、`gripper_actuators`、`gripper_open`、`gripper_close` | 指定两个手指关节和夹爪位置执行器。开闭参考值以 m 为单位；必须满足执行器 `ctrlrange` 下限 < `gripper_close` < `gripper_open` <= 上限，以保留闭合预紧余量。KUKA 和 UR3 各用一个执行器带动联动双指。 |
+| `task.pos_tol`、`quat_tol`、`gripper_wait_steps`、`max_steps_per_phase` | 末端到位的距离（m）及角误差（rad）；闭合斜坡和普通阶段超时用步数。缩小容差可能导致到位超时。夹爪抓不住时，不要先放宽容差。 |
+| `task.lift_duration_steps` | 抬升目标使用五次多项式过渡，默认持续 250 步；这是目标的过渡时间，实际抬升还需等待末端到位并确认方块随动。 |
+| `task.grip_friction`、`grip_safety_factor`、`grip_min_force`、`grip_max_force` | 定义单指目标的摩擦估计、安全系数和力范围（N）。默认 `grip_friction: 0.75`、`grip_safety_factor: 1.5`、下限 `2.0` N；Panda/KUKA 上限 `80.0` N，UR3 为 `8.0` N。不能只提高上限就假定执行器有足够力。 |
+| `task.grasp_stable_s`、`grasp_loss_s`、`max_grasp_slip`、`max_grasp_retries` | 源码缺省值依次为 `0.05` s、`0.05` s、`0.008` m、`3`。用于连续达标、防掉落和失败重试；可显式加到 `task`。 |
+| `task.place_xy_tol`、`place_still_speed`、`min_support_ratio`、`max_support_ratio` | 源码缺省值依次为 `0.012` m、`0.01` m/s、`0.9`、`1.2`。调整放置验收条件，而不仅是方框大小。 |
+| `task.place_speed`、`place_timeout_s`、`max_place_depth`、`support_geom` | 源码缺省值依次为 `0.02` m/s、`15` s、`0.010` m、`ground`。下降更慢时要留足放置超时；`support_geom` 必须是 XML 中承担放置承托的几何体名称。 |
+| `observer.type` | 当前保持 `none`，即参考末端速度为零。改观测器并不会把静态抓放变成移动抓取。 |
+| `kinematic_controller.kp`、`ee_vel_limit`、`dls_lambda`、`dls_eps` | `kp` 决定位姿误差转成末端速度的比例；速度上限按 `[m/s, rad/s]` 填写。接近奇异时优先检查可达性与初始姿态，再调阻尼。保留 `type: velocity_pd`、`k_manip: 0.0` 可复现默认控制设置；`damping` 是遗留键，当前控制器不读取。 |
+| `dynamic_controller.filter_gain`、`kd`、`ki` | 分别控制滤波、关节速度反馈和积分。`ki: 0.0` 可用于无积分对照；默认使用 `type: dsc`。不要用积分增益解决目标不可达或夹爪打滑。 |
+| `dynamic_controller.tau_limit`、`integral_torque_limit`、`integral_release_time_constant`、`payload_mass` | 总力矩和积分力矩上限都可用正标量或按关节顺序的列表（N·m）；卸载时间常数以秒计，前馈质量以 kg 计。保持 `payload_mass: 0.0` 可复现默认的物体重力前馈关闭策略。 |
+| `logging.sample_every`、`plot` | 每隔指定仿真步数采样；设 `plot: true` 可在 Viewer 关闭后查看跟踪诊断图。 |
 
-每个仿真步先更新 MuJoCo 的位姿与接触量，再由状态机和控制器生成指令。夹爪指令由状态机写入位置执行器，机械臂指令由动力学控制器写入关节力矩执行器。
+## 调试建议
 
-## 参数配置
-
-`config/` 按机械臂命名：
-
-| 配置 | 运行内容 |
-| --- | --- |
-| [`panda.yaml`](config/panda.yaml) | Panda 方块抓放 |
-| [`kuka.yaml`](config/kuka.yaml) | KUKA iiwa14 方块抓放 |
-| [`ur3.yaml`](config/ur3.yaml) | UR3 方块抓放 |
-
-三套抓放配置共享 `task.type: panda_grasp`。`config/` 下的 `simulation.model_path` 可以写成相对于项目根目录的路径。
-
-| YAML 区块 | 主要参数 |
-| --- | --- |
-| `simulation` | `model_path` 指定 MJCF 场景，`duration: null` 由 Viewer 窗口控制退出。 |
-| `robot` | `type` 指定机器人，`joint_names` 的顺序与机械臂执行器一致，`ee_site` 为末端控制点，`initial_qpos` 为初始关节角（rad）。 |
-| `task` | 指定初始与放置位姿、手指关节和执行器、抓稳与承托阈值。 |
-| `observer` | `type: none` 提供零参考末端速度，运动学控制仍使用位姿误差。 |
-| `kinematic_controller` | `type: velocity_pd`，`kp: 5.0`，`ee_vel_limit: [0.1, 1.5]` 分别限制线速度和角速度范数（m/s、rad/s）。`dls_lambda: 0.01`、`dls_eps: 0.001` 用于近奇异阻尼，`k_manip: 0.0` 关闭可操作度优化。 |
-| `dynamic_controller` | `type: dsc`，`filter_gain`、`kd`、`ki` 分别控制滤波、速度反馈和积分。`tau_limit` 与 `integral_torque_limit` 可用标量或按关节顺序的列表表示（N·m）。 |
-| `logging` | `sample_every` 设置记录间隔（仿真步），`plot: true` 在退出后显示诊断图。 |
-
-| 参数 | Panda | KUKA iiwa14 | UR3 |
-| --- | --- | --- | --- |
-| MJCF 场景 | [panda.xml](model/panda/panda.xml) | [iiwa14.xml](model/kuka/iiwa14.xml) | [ur3.xml](model/ur3/ur3.xml) |
-| 方块质量 | `5.0` kg | `5.0` kg | `0.1` kg |
-| `robot.ee_site` | `gripper` | `tool0` | `grasp_tcp` |
-| `task.finger_joints` | `finger_joint1`, `finger_joint2` | `gripper_joint1`, `gripper_joint2` | `joint7`, `joint8` |
-| `task.gripper_actuators` | `finger1_act`, `finger2_act` | `gripper`，两指联动 | `gripper`，两指联动 |
-| `task.place_pos`（m） | `[0.6, -0.3, 0.01]` | `[0.74, -0.3, 0.01]` | `[-0.10, -0.34, 0.01]` |
-| `task.randomize_xy`（m） | `0.03` | `0.02` | `0.012` |
-| `dynamic_controller.kd` / `ki` | `250` / `500` | `100` / `250` | `100` / `250` |
-| `dynamic_controller.tau_limit`（N·m） | 每关节 `100` | 第二关节 `150`，其余 `100` | 每关节 `50` |
-
-三套配置均使用 `filter_gain: 20.0`、`integral_release_time_constant: 0.15` 和 `payload_mass: 0.0`。`integral_torque_limit` 在 Panda 和 KUKA 上为 `40.0` N·m，在 UR3 上为 `10.0` N·m。改变方块实际质量时，修改 MJCF 中 `cube` 的 `<geom mass="…">`，保留 `freejoint`。夹持目标按模型质量与重力计算，并受各自配置的单指力上限限制。UR3 的默认力上限为 `8.0` N/指，不使用 Panda 和 KUKA 的 5 kg 设置。
-
-### 常用任务参数
-
-以下参数写在 `task:` 下，表中数值以 Panda 和 KUKA 为例。只在源码中提供的字段可省略，省略时取 [src/task.py](src/task.py) 的默认值。
-
-| 用途 | 参数与当前值 |
-| --- | --- |
-| 目标位姿 | `init_pos` 为末端初始位置，`place_pos` 为放置参考位置，`target_quat` 按 `[w, x, y, z]` 排列。修改 `place_pos` 的 X/Y 可改变搬运距离。 |
-| 抓取与抬升 | `grab_height: 0.0` m 是相对方块中心的偏置，`safe_lift_height: 0.15` m，`lift_duration_steps: 250`。 |
-| 到位与超时 | `pos_tol: 0.008` m，`quat_tol: 0.08` rad，`max_steps_per_phase: 5000` 步，放置下降单独使用 `place_timeout_s: 15.0` s。 |
-| 夹爪行程指令 | `gripper_open` 为 Panda `0.04` m、KUKA `0.044` m，`gripper_close: 0.0` m，`gripper_wait_steps: 200` 为闭合斜坡步数。 |
-| 夹持力 | `grip_friction: 0.75`、`grip_safety_factor: 1.5`、`grip_min_force: 2.0` N、`grip_max_force: 80.0` N、`min_finger_force: 0.5` N。 |
-| 夹稳和滑移 | `grasp_stable_s: 0.05` s，`grasp_loss_s: 0.05` s，`max_grasp_slip: 0.008` m，`max_grasp_retries: 3` 为确认抓取失败的累计上限。 |
-| 放置承托 | `support_geom: ground`，`place_speed: 0.02` m/s，`max_place_depth: 0.010` m，`min_support_ratio: 0.9`，`max_support_ratio: 1.2`，`place_xy_tol: 0.012` m，`place_still_speed: 0.01` m/s。 |
-
-## 抓放状态机
-
-| 状态 | 动作与切换条件 |
-| --- | --- |
-| `MOVE_TO_INIT` → `MOVE_TO_CUBE_ABOVE` | 到达初始位姿后，将末端移到方块上方的安全高度，两段运动各自检查末端位置和姿态误差。 |
-| `OPEN_GRIPPER` → `MOVE_TO_GRAB_HEIGHT` | 张爪保持 0.1 s，再下降到方块中心加 `grab_height`，到位后开始闭爪。 |
-| `CLOSE_GRIPPER` | 逐步闭爪。双指均接触到阈值，或闭合斜坡结束，进入抓取确认。 |
-| `VERIFY_GRASP` | 调节夹持力。双指力都达到单指目标的 90%，且均未超过上限，持续 `grasp_stable_s` 后抬升。确认超时会重定位，达到失败上限则中止。 |
-| `LIFT_CUBE` | 用五次曲线 $10s^3-15s^4+6s^5$ 生成抬升参考。曲线结束、末端到位、方块抬高至少 `0.7 × safe_lift_height`，且无待确认的夹持丢失时，进入搬运。 |
-| `MOVE_TO_PLACE_ABOVE` | 移动到 `place_pos + [0, 0, safe_lift_height]`，到位后下降。 |
-| `MOVE_TO_PLACE_HEIGHT` | 减速下降。触地后按支撑力调整高度。承托力处在方块重量的 90%–120% 之间，方块速度和 XY 位置偏差同时达标，连续保持 `grasp_stable_s` 后松爪。 |
-| `RELEASE_CUBE` → `RETREAT` → `MOVE_BACK_TO_INIT` | 约 0.2 s 内逐步松爪，等待约 0.1 s，再垂直撤离并返回初始位姿。 |
-| `FINISHED` / `FAILED` | 到达初始位姿后结束。所需夹持力超限、阶段超时、持续滑移或夹持不足时可进入 `FAILED`，已持物时保持当时的夹爪指令。 |
-
-搬运期间持续检查方块在夹爪坐标系中的相对位移。滑移超限，或较弱一指的力低于 `max(min_finger_force, 0.5 × 单指目标力)`，连续达到 `grasp_loss_s` 时中止搬运。末端位姿容差用于决定是否进入下一阶段，反馈控制在到位前持续工作。
-
-## 控制公式
-
-### 微分逆运动学
-
-记末端当前位置和四元数为 $p,Q$，期望值为 $p_d,Q_d$。世界坐标系下的位置与姿态误差为
-
-$$
-e_p=p_d-p,\qquad Q_e=Q_d\otimes Q^{-1},\qquad e_R=\operatorname{rotvec}(Q_e).
-$$
-
-误差四元数从左侧作用，满足 $Q_e\otimes Q=Q_d$。几何雅可比 $J$ 以线速度、角速度为行序。先分别限制指令的线速度和角速度范数，再解出期望关节速度
-
-$$
-\xi_{\mathrm{cmd}}=\operatorname{limit}\!\left(\xi_{\mathrm{ref}}+K_p\begin{bmatrix}e_p\\e_R\end{bmatrix}\right),\qquad
-\dot q_d=J^\top\left(JJ^\top+\lambda^2 I\right)^{-1}\xi_{\mathrm{cmd}}.
-$$
-
-在当前抓放配置中 $\xi_{\mathrm{ref}}=0$。设 $\sigma_{\min}$ 为最小奇异值，$\epsilon$ 对应 `dls_eps`。当启用阻尼且 $\sigma_{\min}<\epsilon$ 时，$\lambda^2=\lambda_0^2[1-(\sigma_{\min}/\epsilon)^2]$，$\lambda_0$ 对应 `dls_lambda`。离开近奇异区时 $\lambda^2=0$。`dls_lambda: 0.0` 使用 NumPy 伪逆。
-
-### 动态面控制与关节速度积分
-
-记 $e_v=\dot q_d-\dot q$，$M_a$ 为 MuJoCo 质量矩阵的机械臂子块，$h_a$ 为机械臂的偏置力矩，$\tau_{\mathrm{passive}}$ 为机械臂的被动力矩。滤波器、基准力矩和总输出为
-
-$$
-\begin{aligned}
-\dot\alpha_k &= k_f(\dot q_{d,k}-\alpha_k), & \alpha_{k+1} &= \alpha_k+\Delta t\,\dot\alpha_k,\\
-\tau_{\mathrm{base},k} &= h_{a,k}-\tau_{\mathrm{passive},k}+M_{a,k}(\dot\alpha_k+K_d e_{v,k})+\tau_{\mathrm{payload},k},\\
-\tau_{\mathrm{cmd},k} &= \operatorname{clip}_{\pm\tau_{\max}}\!\left(\tau_{\mathrm{base},k}+\tau_{I,k+1}\right).
-\end{aligned}
-$$
-
-两套抓放配置均令 $\tau_{\mathrm{payload},k}=0$。可选的负载前馈为 $-J_v^\top(m_{\mathrm{ff}}\mathbf g)$，配置正的 `payload_mass` 后仅在抬升、搬运状态生效。偏置项 $h_a$ 仍含机械臂自身的重力、科氏和离心项。
-
-积分的状态量 $\tau_I$ 以关节力矩表示，按实际关节速度误差累计
-
-$$
-\begin{aligned}
-\Delta\tau_{I,k} &= \Delta t\,K_i M_{a,k}e_{v,k},\\
-\tau_{I,k+1} &= \operatorname{clip}_{\pm\tau_{I,\max}}\!\left(\tau_{I,k}+\Delta\tau_{I,k}^{\mathrm{allowed}}\right).
-\end{aligned}
-$$
-
-$\Delta\tau_{I,k}^{\mathrm{allowed}}$ 根据每个关节的总力矩余量限制。总力矩饱和时，积分仍可以向退出饱和的方向更新。夹稳前积分清零，抬升、搬运和下降时持续积分。确认支撑面承托后，积分力矩每步乘以 $\exp(-\Delta t/T_{\mathrm{release}})$ 逐步卸载。任务失败时冻结积分。
-
-### 重量驱动的夹持力
-
-双指侧夹用对称摩擦模型估算所需的单指法向力。设方块重量为 $W$、有效摩擦系数为 $\mu_{\mathrm{eff}}$、安全系数为 $S$，目标为
-
-$$
-W=m_{\mathrm{cube}}\lVert\mathbf g\rVert,\qquad
-F_{\mathrm{target}}=\max\!\left(F_{\min},\frac{S\,W}{2\mu_{\mathrm{eff}}}\right).
-$$
-
-方块质量和重力取自 MuJoCo。默认 $S=1.5$、$\mu_{\mathrm{eff}}=0.75$，5 kg 方块的**单指目标为 49.05 N**，夹稳判定下限约为 44.15 N/指。控制器使用双指法向力反馈调节位置执行器的预紧指令，以较弱的一指为跟踪依据，同时限制较强一指的力。
-
+1. **先固定起点。** 设 `task.randomize_xy: 0.0`，保留其余默认参数跑一轮。再一次只改一个参数或一组 X、Y 坐标。
+2. **未夹稳就中止：** 先看控制台的双指法向力，确认抓取高度、双侧接触与物体质量；检查执行器的 `forcerange` 以及目标是否超过 `grip_max_force`。
+3. **抬升或搬运超时：** 先检查目标是否可达，以及是否触碰环境或触发力矩限幅。对比积分前后时保持质量、物体起点、前馈和其余增益不变。
+4. **方块落地但方框没变绿：** 查看是否已完成松爪，核对物体中心距离、速度和对应 `support_geom` 的承托力。不要为变色单独放宽判定。
