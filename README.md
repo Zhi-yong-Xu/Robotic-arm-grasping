@@ -2,7 +2,7 @@
 
 三台机械臂共用同一套抓放状态机：从静止的自由方块取件，夹稳后抬升和搬运，确认地面承托后松爪。控制分为三层：**状态机给末端目标，微分逆运动学给关节速度，动态面控制给关节力矩**。夹爪由独立的双指接触力反馈控制。
 
-[快速启动](#快速启动) · [演示视频](#演示视频) · [理论与代码入口](#理论与代码入口) · [如何修改-yaml](#如何修改-yaml) · [调试建议](#调试建议)
+[快速启动](#快速启动) · [演示视频](#演示视频) · [状态机切换图](#抓放状态机切换图) · [控制闭环框图](#控制闭环框图) · [如何修改 YAML](#如何修改-yaml) · [调试建议](#调试建议)
 
 ## 快速启动
 
@@ -32,11 +32,48 @@ python main.py --config config/ur3.yaml     # UR3：100 g
 
 **执行顺序：** [main.py](main.py) 解析 `--config` → [`load_config()`](src/config.py#L6) 加载 YAML → [Simulator.run()](src/simulation.py#L62) 更新 MuJoCo 状态 → 状态机输出末端目标及夹爪指令 → 运动学求期望关节速度 → 动力学求力矩 → [BaseRobot.step()](src/robot.py#L58) 写入执行器并步进。
 
-以下公式都用纯文本表示，不依赖 LaTeX 渲染。`^T` 表示转置，`norm()` 表示欧氏范数，`clip(x, lo, hi)` 表示限幅；`dt` 是 MuJoCo 的仿真步长，`k` 是当前步。
+### 抓放状态机切换图
 
-### 1. 抓放状态机：决定何时移动、夹紧和松爪
+**代码入口：** [`PandaGraspTask.update()`](src/task.py#L270)。`panda_grasp` 是历史注册名，Panda、KUKA 和 UR3 都用它。实线是正常抓放流程，虚线是重试或异常中止，框内英文与源码状态名一致。
 
-**代码入口：** [PandaGraspTask.update()](src/task.py#L270)。`panda_grasp` 是历史注册名，Panda、KUKA 和 UR3 都用它。
+```mermaid
+flowchart TD
+    INIT["MOVE_TO_INIT<br/>移动到初始位姿"]
+    ABOVE["MOVE_TO_CUBE_ABOVE<br/>移动到方块上方"]
+    OPEN["OPEN_GRIPPER<br/>张爪等待"]
+    LOWER["MOVE_TO_GRAB_HEIGHT<br/>下降到抓取高度"]
+    CLOSE["CLOSE_GRIPPER<br/>逐步闭爪"]
+    VERIFY["VERIFY_GRASP<br/>用法向力反馈夹稳"]
+    LIFT["LIFT_CUBE<br/>抬升方块"]
+    CARRY["MOVE_TO_PLACE_ABOVE<br/>搬到放置点上方"]
+    PLACE["MOVE_TO_PLACE_HEIGHT<br/>下降并确认承托"]
+    RELEASE["RELEASE_CUBE<br/>逐步松爪"]
+    RETREAT["RETREAT<br/>垂直撤离"]
+    RETURN["MOVE_BACK_TO_INIT<br/>返回初始位姿"]
+    DONE(["FINISHED · 完成"])
+    FAIL(["FAILED · 中止"])
+
+    INIT -->|初始位姿到位| ABOVE
+    ABOVE -->|方块上方目标到位| OPEN
+    OPEN -->|等待 0.1 s| LOWER
+    LOWER -->|抓取位姿到位| CLOSE
+    CLOSE -->|双指接触达阈值或闭爪斜坡结束| VERIFY
+    VERIFY -->|双指法向力连续达标| LIFT
+    LIFT -->|抬升完成且方块随动| CARRY
+    CARRY -->|放置点上方目标到位| PLACE
+    PLACE -->|位置、速度、承托连续达标| RELEASE
+    RELEASE -->|松爪后等待稳定| RETREAT
+    RETREAT -->|撤离位姿到位| RETURN
+    RETURN -->|初始位姿到位| DONE
+
+    VERIFY -.->|确认超时，仍可重试| ABOVE
+    VERIFY -.->|确认失败次数达到上限| FAIL
+    LIFT -.->|夹爪升到位但方块未随动| FAIL
+    CARRY -.->|持续滑移或夹持力不足| FAIL
+    PLACE -.->|已到下降限位但承托不足| FAIL
+```
+
+为便于读图，通用异常没有逐状态画出：**任一运行阶段超时**都会中止；抬升、搬运、下降放置三段都监测持续滑移或夹持力不足。闭爪、抓取确认及持物阶段若计算出的单指夹持力超过上限，也会中止；已持物时保留最后的夹爪指令。
 
 | 阶段 | 切换依据 |
 | --- | --- |
@@ -49,7 +86,36 @@ python main.py --config config/ur3.yaml     # UR3：100 g
 
 当前抓取阶段进入时记录方块位置，不做移动目标跟踪。位姿到达由 [`_reached()`](src/task.py#L167) 判定；要修改状态切换规则，先看 `update()`，而不是修改力矩控制器。
 
-### 2. 微分逆运动学：从末端位姿误差求关节速度
+### 控制闭环框图
+
+机械臂走**位姿外环 → 关节速度内环 → 力矩执行器**；夹爪另走**双指法向力反馈 → 位置执行器**。状态机同时根据末端位姿、物体状态、夹持力和地面承托力决定何时切换阶段。
+
+```mermaid
+flowchart TD
+    TASK["抓放状态机 + 夹持力反馈"]
+    REF["NullObserver"]
+    IK["位姿误差反馈 → 末端限速 → 阻尼最小二乘"]
+    DSC["DSC 关节速度内环 + 积分"]
+    ARM["机械臂力矩执行器"]
+    GRIP["夹爪位置执行器"]
+    SIM["MuJoCo · 机械臂、夹爪与自由方块"]
+
+    TASK -->|末端目标位姿| IK
+    REF -->|参考末端速度为零| IK
+    IK -->|期望关节速度 dq_des| DSC
+    DSC -->|关节力矩 tau_cmd| ARM
+    TASK -->|夹爪位置参考| GRIP
+    ARM --> SIM
+    GRIP --> SIM
+    TASK -.->|积分模式、可选负载前馈开关| DSC
+    SIM -.->|当前末端位姿、雅可比| IK
+    SIM -.->|实际关节速度、惯性与偏置等| DSC
+    SIM -.->|末端位姿、方块状态、双指与地面接触力| TASK
+```
+
+实线是指令链，虚线是反馈和模式调度。调度入口是 [`Simulator.run()`](src/simulation.py#L62)，夹爪力反馈见 [`_regulate_grip()`](src/task.py#L159)，机械臂控制器的内部计算如下。公式用纯文本表示：`^T` 表示转置，`norm()` 表示欧氏范数，`clip(x, lo, hi)` 表示限幅；`dt` 是仿真步长，`k` 是当前步。
+
+### 微分逆运动学：从末端位姿误差求关节速度
 
 **代码入口：** [`VelocityPDController.compute()`](src/kinematic_controller.py#L89)；世界系姿态误差见 [`orientation_error_world()`](src/kinematic_controller.py#L20)，雅可比见 [`BaseRobot.ee_jacobian()`](src/robot.py#L71)。
 
@@ -65,9 +131,38 @@ dq_des = J_inv * xi_cmd
 
 阻尼最小二乘用于减轻奇异位姿附近的速度放大。令 `sigma_min` 为 `J` 的最小奇异值：当 `sigma_min < dls_eps` 时，`lambda_sq = dls_lambda^2 * (1 - (sigma_min / dls_eps)^2)`；否则阻尼为零。设 `dls_lambda: 0.0` 会改用 NumPy 伪逆。当前 `k_manip: 0.0`，未启用可操作度零空间项。
 
-### 3. 动态面控制：从期望关节速度求关节力矩
+### 动态面控制：从期望关节速度求关节力矩
 
 **代码入口：** [`DSCController.compute()`](src/dynamic_controller.py#L114)；[`BaseRobot.arm_mass_matrix()`](src/robot.py#L84) 提供质量矩阵，[`BaseRobot.bias_torque`](src/robot.py#L45) 提供偏置力矩。
+
+```mermaid
+flowchart TD
+    DES["期望关节速度 dq_des"]
+    ACT["实际关节速度 dq"]
+    FILT["一阶滤波器 · 取导数 d_alpha"]
+    ERR["速度误差 e_v = dq_des - dq"]
+    FB["速度比例反馈 kd * e_v"]
+    MASS["相加后乘惯性矩阵 M_arm"]
+    BIAS["机械臂偏置补偿 bias - passive"]
+    PAY["物体重力前馈 tau_payload<br/>默认关闭"]
+    BASE["合成基准力矩 tau_base"]
+    ITERM["惯性加权速度误差积分 tau_I<br/>受模式和抗饱和约束"]
+    MODE["状态机的积分模式"]
+    LIMIT["基准力矩 + 积分力矩 → 总力矩限幅"]
+    OUT["关节力矩指令 tau_cmd"]
+
+    DES --> FILT --> MASS
+    DES --> ERR
+    ACT --> ERR
+    ERR --> FB --> MASS --> BASE
+    BIAS --> BASE
+    PAY --> BASE
+    ERR --> ITERM
+    MODE -.->|清零、积分、衰减或冻结| ITERM
+    BASE -.->|计算积分余量| ITERM
+    BASE --> LIMIT --> OUT
+    ITERM --> LIMIT
+```
 
 把接触等未单独建模的影响归入 `tau_ext`，机械臂侧的动力学可写为 `M_arm * ddq + bias = tau + passive + tau_ext`。控制器用 `bias - passive` 抵消已知项，再用 `M_arm` 把期望的加速度修正换算成力矩：
 
@@ -93,7 +188,7 @@ tau_I[k+1]  = clip(tau_I[k] + allowed(delta_tau_I), -I_limit, I_limit)
 
 积分状态 `tau_I` 的单位是 N·m，`I_limit` 对应 `integral_torque_limit`。`allowed()` 是上式对抗饱和逻辑的简写：它按各关节剩余力矩限制增量，但允许反向积分退出饱和。夹稳前清零，抬升、搬运、下降放置时积分。松爪及回位阶段按 `exp(-dt / integral_release_time_constant)` 逐步卸载；任务中止时冻结。它校正负载造成的速度跟踪偏差，**不是**直接给末端位置误差加积分。
 
-### 4. 夹持与承托：分开确认“夹稳”和“放稳”
+### 夹持与承托：分开确认“夹稳”和“放稳”
 
 **夹持代码入口：** [`grip_force_target`](src/task.py#L142)、[`_contact_loads()`](src/task.py#L174) 和 [`_regulate_grip()`](src/task.py#L159)。理想对称侧夹由两指的摩擦力共同承担重量，力目标按每一指计算：
 
