@@ -1,0 +1,32 @@
+<!-- gripper_body.xml : 夹爪 body 片段，被 link7 include -->
+<body>
+  <body name="gripper_base" pos="0 0 0.045" quat="0 0.7071 0 0.7071">
+    <inertial pos="0.041697 2.4368e-05 0.00014464" quat="0.5 0.5 -0.5 0.5"
+              mass="0.44089" diaginertia="0.0005 0.00038 0.00028"/>
+    <!-- 两根远端指垫之间的夹持点；向指尖偏置 6 mm，给地面留出余量。 -->
+    <site name="tool0" pos="0.14257 0 -0.000244" size="0.004" rgba="1 0 0 1"/>
+
+    <geom mesh="gripper_base" material="black_mat" class="visual"/>
+    <geom mesh="gripper_base" class="collision"/>
+
+    <!-- 手指 1 -->
+    <body name="gripper1" pos="0.08657 0.024896 -0.0002436" gravcomp="1">
+      <inertial pos="-0.00035522 -0.007827 -0.0029883" quat="0.5 0.5 0.5 0.5"
+                mass="0.064798" diaginertia="3e-05 3e-05 2e-05"/>
+      <joint name="gripper_joint1" axis="0 1 0" class="finger" range="0 0.044"/>
+      <geom mesh="gripper1" material="black_mat" class="visual"/>
+      <geom type="box" size=".02 .002 .00525" pos="0.05 -0.023 0"  rgba="1 0 0 1" class="grip_pad"/>
+      <geom type="box" size=".015 .002 .018"  pos="0.015 -0.023 0" rgba="0 0 1 1" class="grip_pad"/>
+    </body>
+
+    <!-- 手指 2 -->
+    <body name="gripper2" pos="0.08657 -0.0249 -0.00024366" gravcomp="1">
+      <inertial pos="-0.000355223 0.00782769 0.00242006" quat="0.5 0.5 0.5 0.5"
+                mass="0.0647982" diaginertia="3e-05 3e-05 2e-05"/>
+      <joint name="gripper_joint2" axis="0 1 0" class="finger" range="-0.044 0"/>
+      <geom mesh="gripper2" material="black_mat" class="visual"/>
+      <geom type="box" size=".02 .002 .00525" pos="0.05 0.023 0"  rgba="1 0 0 1" class="grip_pad"/>
+      <geom type="box" size=".015 .002 .018"  pos="0.015 0.023 0" rgba="0 0 1 1" class="grip_pad"/>
+    </body>
+  </body>
+</body>

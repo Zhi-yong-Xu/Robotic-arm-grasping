@@ -1,0 +1,19 @@
+<asset>
+  <material name="d435i_Black_Acrylic"   rgba="0.070360 0.070360 0.070360 1"/>
+  <material name="d435i_Cameras_Gray"    rgba="0.296138 0.296138 0.296138 1"/>
+  <material name="d435i_IR_Emitter_Lens" rgba="0.287440 0.665387 0.327778 1"/>
+  <material name="d435i_IR_Lens"         rgba="0.035601 0.035601 0.035601 1"/>
+  <material name="d435i_IR_Rim"          rgba="0.799102 0.806952 0.799103 1"/>
+  <material name="d435i_Metal_Casing"    rgba="1 1 1 1"/>
+  <material name="d435i_RGB_Pupil"       rgba="0.087140 0.002866 0.009346 1"/>
+
+  <mesh name="d435i_mesh_0" file="d435i_0.obj"/>
+  <mesh name="d435i_mesh_1" file="d435i_1.obj"/>
+  <mesh name="d435i_mesh_2" file="d435i_2.obj"/>
+  <mesh name="d435i_mesh_3" file="d435i_3.obj"/>
+  <mesh name="d435i_mesh_4" file="d435i_4.obj"/>
+  <mesh name="d435i_mesh_5" file="d435i_5.obj"/>
+  <mesh name="d435i_mesh_6" file="d435i_6.obj"/>
+  <mesh name="d435i_mesh_7" file="d435i_7.obj"/>
+  <mesh name="d435i_mesh_8" file="d435i_8.obj"/>
+</asset>

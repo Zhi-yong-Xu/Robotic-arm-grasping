@@ -1,0 +1,244 @@
+<mujoco model="ur3_grasp">
+  <compiler angle="radian" meshdir="./meshes/"/>
+  <option integrator="implicitfast" noslip_iterations="4"/>
+
+
+  <asset>
+    <texture type="2d" name="texplane" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3" width="512" height="512"/>
+    <material name="MatGnd" texture="texplane" texuniform="true" reflectance="0.5"/>
+
+    <material name="ur3_base_link_mat_1" specular="0" rgba="0.2706 0.2706 0.2706 1"/>
+    <material name="ur3_base_link_mat_2" specular="0" rgba="0 0 0 1"/>
+    <material name="shoulder_link_mat_1" specular="0" rgba="0.1137 0.1137 0.1137 1"/>
+    <material name="shoulder_link_mat_2" specular="0" rgba="0.2 0.2784 0.3294 1"/>
+    <material name="shoulder_link_mat_3" specular="0" rgba="0.0392 0.0392 0.0392 1"/>
+    <material name="shoulder_link_mat_4" specular="0" rgba="0.1137 0.1137 0.1137 1"/>
+    <material name="shoulder_link_mat_5" specular="0" rgba="0.0392 0.0392 0.0392 1"/>
+    <material name="shoulder_link_mat_6" specular="0" rgba="0.1137 0.1137 0.1137 1"/>
+    <material name="upper_arm_link_mat_1" specular="0" rgba="0.251 0.349 0.4078 1"/>
+    <material name="upper_arm_link_mat_2" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="upper_arm_link_mat_3" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="upper_arm_link_mat_4" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="upper_arm_link_mat_5" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="upper_arm_link_mat_6" specular="0" rgba="0.3373 0.3373 0.3373 1"/>
+    <material name="upper_arm_link_mat_7" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="upper_arm_link_mat_8" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="upper_arm_link_mat_9" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="upper_arm_link_mat_10" specular="0" rgba="0.251 0.349 0.4078 1"/>
+    <material name="upper_arm_link_mat_11" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="forearm_link_mat_1" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="forearm_link_mat_2" specular="0" rgba="0.3373 0.3373 0.3373 1"/>
+    <material name="forearm_link_mat_3" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="forearm_link_mat_4" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="forearm_link_mat_5" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="forearm_link_mat_6" specular="0" rgba="0.251 0.349 0.4078 1"/>
+    <material name="wrist_1_link_mat_1" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="wrist_1_link_mat_2" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="wrist_1_link_mat_3" specular="0" rgba="0.251 0.349 0.4078 1"/>
+    <material name="wrist_2_link_mat_1" specular="0" rgba="0.251 0.349 0.4078 1"/>
+    <material name="wrist_2_link_mat_2" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="wrist_2_link_mat_3" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+    <material name="wrist_3_link_mat_1" specular="0" rgba="0.3373 0.3373 0.3373 1"/>
+    <material name="wrist_3_link_mat_2" specular="0" rgba="0.1412 0.1412 0.1412 1"/>
+
+    <!-- 添加 ARX L5 的材质 -->
+    <material name="black_mat" rgba="0.1 0.1 0.1 1"/>
+
+    <!-- 添加 ARX L5 的网格文件 (注意：你需要确保这些 .obj 文件在正确的路径下，或者将 file 路径修改为实际位置) -->
+    <mesh name="gripper_base" file="gripper_base.obj"/>
+    <mesh name="gripper1" file="gripper1.obj"/>
+    <mesh name="gripper2" file="gripper2.obj"/>
+
+    <mesh name="ur3_visual_base_material_001" content_type="model/obj" file="ur3/visual/base_material_001.obj"/>
+    <mesh name="ur3_visual_base_material_002" content_type="model/obj" file="ur3/visual/base_material_002.obj"/>
+    <mesh name="ur3_collision_base" content_type="model/stl" file="ur3/collision/base.stl"/>
+    <mesh name="ur3_visual_shoulder_verbindung_001" content_type="model/obj" file="ur3/visual/shoulder_verbindung_001.obj"/>
+    <mesh name="ur3_visual_shoulder_blau_001" content_type="model/obj" file="ur3/visual/shoulder_blau_001.obj"/>
+    <mesh name="ur3_visual_shoulder_grey_001" content_type="model/obj" file="ur3/visual/shoulder_grey_001.obj"/>
+    <mesh name="ur3_visual_shoulder_verbindung_001_2" content_type="model/obj" file="ur3/visual/shoulder_verbindung_001_2.obj"/>
+    <mesh name="ur3_visual_shoulder_grey_001_2" content_type="model/obj" file="ur3/visual/shoulder_grey_001_2.obj"/>
+    <mesh name="ur3_visual_shoulder_verbindung_001_3" content_type="model/obj" file="ur3/visual/shoulder_verbindung_001_3.obj"/>
+    <mesh name="ur3_collision_shoulder" content_type="model/stl" file="ur3/collision/shoulder.stl"/>
+    <mesh name="ur3_visual_upperarm_blau" content_type="model/obj" file="ur3/visual/upperarm_blau.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung" content_type="model/obj" file="ur3/visual/upperarm_verbindung.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung_2" content_type="model/obj" file="ur3/visual/upperarm_verbindung_2.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung_3" content_type="model/obj" file="ur3/visual/upperarm_verbindung_3.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung_4" content_type="model/obj" file="ur3/visual/upperarm_verbindung_4.obj"/>
+    <mesh name="ur3_visual_upperarm_rohr" content_type="model/obj" file="ur3/visual/upperarm_rohr.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung_5" content_type="model/obj" file="ur3/visual/upperarm_verbindung_5.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung_6" content_type="model/obj" file="ur3/visual/upperarm_verbindung_6.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung_7" content_type="model/obj" file="ur3/visual/upperarm_verbindung_7.obj"/>
+    <mesh name="ur3_visual_upperarm_blau_2" content_type="model/obj" file="ur3/visual/upperarm_blau_2.obj"/>
+    <mesh name="ur3_visual_upperarm_verbindung_8" content_type="model/obj" file="ur3/visual/upperarm_verbindung_8.obj"/>
+    <mesh name="ur3_collision_upperarm" content_type="model/stl" file="ur3/collision/upperarm.stl"/>
+    <mesh name="ur3_visual_forearm_verbindung" content_type="model/obj" file="ur3/visual/forearm_verbindung.obj"/>
+    <mesh name="ur3_visual_forearm_rohr" content_type="model/obj" file="ur3/visual/forearm_rohr.obj"/>
+    <mesh name="ur3_visual_forearm_verbindung_2" content_type="model/obj" file="ur3/visual/forearm_verbindung_2.obj"/>
+    <mesh name="ur3_visual_forearm_verbindung_3" content_type="model/obj" file="ur3/visual/forearm_verbindung_3.obj"/>
+    <mesh name="ur3_visual_forearm_verbindung_4" content_type="model/obj" file="ur3/visual/forearm_verbindung_4.obj"/>
+    <mesh name="ur3_visual_forearm_blau" content_type="model/obj" file="ur3/visual/forearm_blau.obj"/>
+    <mesh name="ur3_collision_forearm" content_type="model/stl" file="ur3/collision/forearm.stl"/>
+    <mesh name="ur3_visual_wrist1_verbindung" content_type="model/obj" file="ur3/visual/wrist1_verbindung.obj"/>
+    <mesh name="ur3_visual_wrist1_verbindung_2" content_type="model/obj" file="ur3/visual/wrist1_verbindung_2.obj"/>
+    <mesh name="ur3_visual_wrist1_blau" content_type="model/obj" file="ur3/visual/wrist1_blau.obj"/>
+    <mesh name="ur3_collision_wrist1" content_type="model/stl" file="ur3/collision/wrist1.stl"/>
+    <mesh name="ur3_visual_wrist2_blau" content_type="model/obj" file="ur3/visual/wrist2_blau.obj"/>
+    <mesh name="ur3_visual_wrist2_verbindung" content_type="model/obj" file="ur3/visual/wrist2_verbindung.obj"/>
+    <mesh name="ur3_visual_wrist2_verbindung_2" content_type="model/obj" file="ur3/visual/wrist2_verbindung_2.obj"/>
+    <mesh name="ur3_collision_wrist2" content_type="model/stl" file="ur3/collision/wrist2.stl"/>
+    <mesh name="ur3_visual_wrist3_rohr" content_type="model/obj" file="ur3/visual/wrist3_rohr.obj"/>
+    <mesh name="ur3_visual_wrist3_verbindung" content_type="model/obj" file="ur3/visual/wrist3_verbindung.obj"/>
+    <mesh name="ur3_collision_wrist3" content_type="model/stl" file="ur3/collision/wrist3.stl"/>
+  </asset>
+
+  <default>
+      <default class="finger">
+        <joint frictionloss="0" type="slide"/>
+      </default>
+      <default class="visual">
+        <geom group="2" type="mesh" contype="0" conaffinity="0" density="0"/>
+      </default>
+      <default class="collision">
+        <geom group="3" type="mesh"/>
+      </default>
+  </default>
+
+
+  <worldbody>
+    <geom name="ground" size="10 10 2" pos="0 0 -0.01" type="plane" rgba="0.25 0.26 0.25 1"/>
+    <light pos="0.9 0.9 2.5" dir="-0.320815 -0.320815 -0.891154" directional="true" cutoff="4" exponent="20" diffuse="1 1 1" specular="0 0 0"/>
+
+    <body name="ur3_base_link" pos="0 0 0.0065" quat="0.707388 0 0 -0.706825">
+      <inertial pos="0 0 0" mass="2" diaginertia="0.00305317 0.00305317 0.005625"/>
+      <geom type="mesh" contype="0" conaffinity="0" group="1" material="ur3_base_link_mat_1" mesh="ur3_visual_base_material_001"/>
+      <geom type="mesh" contype="0" conaffinity="0" group="1" material="ur3_base_link_mat_2" mesh="ur3_visual_base_material_002"/>
+      <geom type="mesh" group="3" rgba="0.9373 0.2667 0.2667 1" mesh="ur3_collision_base"/>
+      <body name="shoulder_link" pos="0 0 0.1519">
+        <inertial pos="0 0 0" mass="2" diaginertia="0.00809316 0.00809316 0.005625"/>
+        <joint name="shoulder_pan_joint" pos="0 0 0" axis="0 0 1"/>
+        <geom type="mesh" contype="0" conaffinity="0" group="1" material="shoulder_link_mat_1" mesh="ur3_visual_shoulder_verbindung_001"/>
+        <geom type="mesh" contype="0" conaffinity="0" group="1" material="shoulder_link_mat_2" mesh="ur3_visual_shoulder_blau_001"/>
+        <geom type="mesh" contype="0" conaffinity="0" group="1" material="shoulder_link_mat_3" mesh="ur3_visual_shoulder_grey_001"/>
+        <geom type="mesh" contype="0" conaffinity="0" group="1" material="shoulder_link_mat_4" mesh="ur3_visual_shoulder_verbindung_001_2"/>
+        <geom type="mesh" contype="0" conaffinity="0" group="1" material="shoulder_link_mat_5" mesh="ur3_visual_shoulder_grey_001_2"/>
+        <geom type="mesh" contype="0" conaffinity="0" group="1" material="shoulder_link_mat_6" mesh="ur3_visual_shoulder_verbindung_001_3"/>
+        <geom type="mesh" group="3" rgba="0.9373 0.2667 0.2667 1" mesh="ur3_collision_shoulder"/>
+        <body name="upper_arm_link" pos="0 0.1198 0" quat="0.707107 0 0.707107 0">
+          <inertial pos="0 0 0.121825" mass="3.42" diaginertia="0.0217285 0.0217285 0.00961875"/>
+          <joint name="shoulder_lift_joint" pos="0 0 0" axis="0 1 0"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_1" mesh="ur3_visual_upperarm_blau"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_2" mesh="ur3_visual_upperarm_verbindung"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_3" mesh="ur3_visual_upperarm_verbindung_2"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_4" mesh="ur3_visual_upperarm_verbindung_3"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_5" mesh="ur3_visual_upperarm_verbindung_4"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_6" mesh="ur3_visual_upperarm_rohr"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_7" mesh="ur3_visual_upperarm_verbindung_5"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_8" mesh="ur3_visual_upperarm_verbindung_6"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_9" mesh="ur3_visual_upperarm_verbindung_7"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_10" mesh="ur3_visual_upperarm_blau_2"/>
+          <geom type="mesh" contype="0" conaffinity="0" group="1" material="upper_arm_link_mat_11" mesh="ur3_visual_upperarm_verbindung_8"/>
+          <geom type="mesh" group="3" rgba="0.9373 0.2667 0.2667 1" mesh="ur3_collision_upperarm"/>
+          <body name="forearm_link" pos="0 -0.0925 0.24365">
+            <inertial pos="0 0 0.106625" mass="1.26" diaginertia="0.00654681 0.00654681 0.00354375"/>
+            <joint name="elbow_joint" pos="0 0 0" axis="0 1 0"/>
+            <geom type="mesh" contype="0" conaffinity="0" group="1" material="forearm_link_mat_1" mesh="ur3_visual_forearm_verbindung"/>
+            <geom type="mesh" contype="0" conaffinity="0" group="1" material="forearm_link_mat_2" mesh="ur3_visual_forearm_rohr"/>
+            <geom type="mesh" contype="0" conaffinity="0" group="1" material="forearm_link_mat_3" mesh="ur3_visual_forearm_verbindung_2"/>
+            <geom type="mesh" contype="0" conaffinity="0" group="1" material="forearm_link_mat_4" mesh="ur3_visual_forearm_verbindung_3"/>
+            <geom type="mesh" contype="0" conaffinity="0" group="1" material="forearm_link_mat_5" mesh="ur3_visual_forearm_verbindung_4"/>
+            <geom type="mesh" contype="0" conaffinity="0" group="1" material="forearm_link_mat_6" mesh="ur3_visual_forearm_blau"/>
+            <geom type="mesh" group="3" rgba="0.9373 0.2667 0.2667 1" mesh="ur3_collision_forearm"/>
+            <body name="wrist_1_link" pos="0 0 0.21325" quat="0.707107 0 0.707107 0">
+              <inertial pos="0 0.08505 0" mass="0.8" diaginertia="0.002085 0.002085 0.00225"/>
+              <joint name="wrist_1_joint" pos="0 0 0" axis="0 1 0"/>
+              <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_1_link_mat_1" mesh="ur3_visual_wrist1_verbindung"/>
+              <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_1_link_mat_2" mesh="ur3_visual_wrist1_verbindung_2"/>
+              <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_1_link_mat_3" mesh="ur3_visual_wrist1_blau"/>
+              <geom type="mesh" group="3" rgba="0.9373 0.2667 0.2667 1" mesh="ur3_collision_wrist1"/>
+              <body name="wrist_2_link" pos="0 0.08505 0">
+                <inertial pos="0 0 0.08535" mass="0.8" diaginertia="0.002085 0.002085 0.00225"/>
+                <joint name="wrist_2_joint" pos="0 0 0" axis="0 0 1"/>
+                <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_2_link_mat_1" mesh="ur3_visual_wrist2_blau"/>
+                <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_2_link_mat_2" mesh="ur3_visual_wrist2_verbindung"/>
+                <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_2_link_mat_3" mesh="ur3_visual_wrist2_verbindung_2"/>
+                <geom type="mesh" group="3" rgba="0.9373 0.2667 0.2667 1" mesh="ur3_collision_wrist2"/>
+                <body name="wrist_3_link" pos="0 0 0.08545">
+                  <inertial pos="0 0.0619 0" quat="0.707107 0.707107 0 0" mass="0.35" diaginertia="0.000136267 0.000136267 0.0001792"/>
+                  <joint name="wrist_3_joint" pos="0 0 0" axis="0 1 0"/>
+                  <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_3_link_mat_1" mesh="ur3_visual_wrist3_rohr"/>
+                  <geom type="mesh" contype="0" conaffinity="0" group="1" material="wrist_3_link_mat_2" mesh="ur3_visual_wrist3_verbindung"/>
+                  <geom type="mesh" group="3" rgba="0.9373 0.2667 0.2667 1" mesh="ur3_collision_wrist3"/>
+                  <body name="ee_link" pos="0 0.0819 0" quat="0.707107 0 0 0.707107">
+                    <geom size="0.005 0.005 0.005" pos="-0.01 0 0" type="box" group="3" rgba="0.9373 0.2667 0.2667 1"/>
+                    <body name="gripper_base" pos="0 0 0" quat="-3.67321e-06 1 0 0">
+                      <inertial pos="0.041697 2.4368e-05 0.00014464" quat="0.5 0.5 -0.5 0.5" mass="0.44089" diaginertia="0.0005 0.00038 0.00028"/>
+
+                      <site name="tool0" pos="0.1 0 0"/>
+                      <!-- 抓取 TCP 位于指垫之间，向指尖偏置以在放置时为指尖留出地面间隙。 -->
+                      <site name="grasp_tcp" pos="0.1465 0 -0.0002436" size="0.003" rgba="0 1 0 0.5"/>
+                      <geom mesh="gripper_base" material="black_mat" class="visual"/>
+                      <geom mesh="gripper_base" class="collision"/>
+
+                      <!-- 手指 1 -->
+                      <body name="gripper1" pos="0.08657 0.024896 -0.0002436" gravcomp="1">
+                        <inertial pos="-0.00035522 -0.007827 -0.0029883" quat="0.5 0.5 0.5 0.5" mass="0.064798" diaginertia="3e-05 3e-05 2e-05"/>
+                        <joint name="joint7" axis="0 1 0" class="finger" range="0 0.044"/>
+                        <geom mesh="gripper1" material="black_mat" class="visual"/>
+                        <geom name="ur3_left_pad" type="box" size=".02 .0019 .00525" pos="0.05 -0.02298 0" class="collision"/>
+                        <geom type="box" size=".015 .0019 .018" pos="0.015 -0.02298 0" rgba="0 0 1 1" class="collision"/>
+                      </body>
+
+                      <!-- 手指 2 -->
+                      <body name="gripper2" pos="0.08657 -0.0249 -0.00024366" gravcomp="1">
+                        <inertial pos="-0.000355223 0.00782769 0.00242006" quat="0.5 0.5 0.5 0.5" mass="0.0647982" diaginertia="3e-05 3e-05 2e-05"/>
+                        <joint name="joint8" axis="0 1 0" class="finger" range="-0.044 0"/>
+                        <geom mesh="gripper2" material="black_mat" class="visual"/>
+                        <geom name="ur3_right_pad" type="box" size=".02 .0019 .00525" pos="0.05 0.02298 0" class="collision"/>
+                        <geom type="box" size=".015 .0019 .018" pos="0.015 0.02298 0" rgba="0 0 1 1" class="collision"/>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="cube" pos="0.10 -0.34 0.010">
+      <freejoint/>
+      <geom name="ur3_cube" type="box" size="0.02 0.02 0.02" mass="0.1" rgba="1 0.5 0 1"/>
+    </body>
+  </worldbody>
+
+  <equality>
+    <!-- q7 = -q8；一个执行器同时驱动两个滑动手指。 -->
+    <joint joint1="joint7" joint2="joint8" polycoef="0 -1 0 0 0"
+           solref="0.005 1" solimp="0.99 0.999 0.001"/>
+  </equality>
+
+  <contact>
+    <exclude body1="ur3_base_link" body2="shoulder_link"/>
+    <pair geom1="ur3_left_pad" geom2="ur3_cube" condim="4" friction="1.2 1.2 0.02 0 0"
+          solref="0.006 1" solimp="0.99 0.999 0.001"/>
+    <pair geom1="ur3_right_pad" geom2="ur3_cube" condim="4" friction="1.2 1.2 0.02 0 0"
+          solref="0.006 1" solimp="0.99 0.999 0.001"/>
+    <pair geom1="ground" geom2="ur3_cube" condim="3" friction="0.9 0.9 0 0 0"
+          solref="0.008 1" solimp="0.99 0.999 0.001"/>
+  </contact>
+
+
+  <actuator>
+    <motor name="shoulder_pan_motor"  joint="shoulder_pan_joint"  gear="1"/>
+    <motor name="shoulder_lift_motor" joint="shoulder_lift_joint" gear="1"/>
+    <motor name="elbow_motor"         joint="elbow_joint"         gear="1"/>
+    <motor name="wrist_1_motor"       joint="wrist_1_joint"       gear="1"/>
+    <motor name="wrist_2_motor"       joint="wrist_2_joint"       gear="1"/>
+    <motor name="wrist_3_motor"       joint="wrist_3_joint"       gear="1"/>
+
+    <!-- 负位置参考只用于预紧；两个手指仍受其物理行程限制。 -->
+    <position name="gripper" joint="joint7" class="finger" kp="300" kv="6"
+              ctrlrange="-0.032 0.044" forcerange="-22 22"/>
+  </actuator>
+
+</mujoco>

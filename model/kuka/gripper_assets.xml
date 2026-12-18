@@ -1,0 +1,7 @@
+<!-- gripper_assets.xml : 夹爪资产片段 -->
+<asset>
+  <material class="iiwa" name="black_mat" rgba="0.1 0.1 0.1 1"/>
+  <mesh name="gripper_base" file="gripper_base.obj"/>
+  <mesh name="gripper1" file="gripper1.obj"/>
+  <mesh name="gripper2" file="gripper2.obj"/>
+</asset>
