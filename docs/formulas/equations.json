@@ -1,0 +1,87 @@
+[
+  {
+    "id": "monocular-position",
+    "title": "单目投影交叉相乘得到标记平移拟合方程；相机位姿将坐标映射到世界系",
+    "tex": "\\begin{aligned}\nx_i&=(u_i-c_x^{\\mathrm{pix}})/f,\\quad y_i=(v_i-c_y^{\\mathrm{pix}})/f,\\\\\nc_x-x_i c_z&=x_i a_{iz}-a_{ix},\\\\\nc_y-y_i c_z&=y_i a_{iz}-a_{iy},\\\\\np_{\\mathrm{tag}}^W&=R_C^W c+o_C^W.\n\\end{aligned}"
+  },
+  {
+    "id": "velocity-estimate",
+    "title": "用滑窗位置拟合速度，按限制时长外推最新位置",
+    "tex": "\\begin{gathered}\n\\hat v=\\frac{\\sum_j (t_j-\\bar t)p_j}{\\sum_j(t_j-\\bar t)^2}\\\\\n\\hat p(t)=p_{\\mathrm{last}}+\\min(t-t_{\\mathrm{last}},t_{\\mathrm{pred}})\\hat v\n\\end{gathered}"
+  },
+  {
+    "id": "slide-trajectory",
+    "title": "滑台参考为振幅 A、周期 T 的正弦；速度峰值为 2πA 除以 T",
+    "tex": "q_s^*(t)=A\\sin(2\\pi t/T),\\qquad \\max_t|\\dot q_s^*|=2\\pi A/T"
+  },
+  {
+    "id": "follow-reference",
+    "title": "随动位置等于跟踪点加竖直偏置；速度前馈仅保留水平两轴",
+    "tex": "\\begin{gathered}\np_{\\mathrm{ref}}=p_{\\mathrm{track}}+h e_z\\\\\np_{\\mathrm{track}}=p_c \\;\\text{or}\\; p_s+d_0\\\\\n\\xi_{\\mathrm{ref}}=[v_{\\mathrm{track},x},v_{\\mathrm{track},y},0,0,0,0]^{\\mathsf T}\n\\end{gathered}"
+  },
+  {
+    "id": "close-conditions",
+    "title": "动中闭爪要求水平误差与相对速度均在容差内，且目标速度不低于阈值",
+    "tex": "\\begin{aligned}\n\\|p_{\\mathrm{ref},xy}-p_{\\mathrm{tcp},xy}\\| &\\le \\epsilon_p,\\\\\n\\|v_{\\mathrm{track},xy}-v_{\\mathrm{tcp},xy}\\| &\\le \\epsilon_v,\\\\\n\\|v_{\\mathrm{track},xy}\\| &\\ge v_{\\min}.\n\\end{aligned}"
+  },
+  {
+    "id": "lift-fade",
+    "title": "离台随动系数由 1 平滑降为 0；水平参考增量等于系数乘滑台位移",
+    "tex": "\\begin{gathered}\nu=\\min(1,c/0.015)\\\\\nw_f=1-(3u^2-2u^3)\\\\\n\\Delta p_{\\mathrm{ref},xy}=w_f\\Delta p_{s,xy}\n\\end{gathered}"
+  },
+  {
+    "id": "pbvs-orientation",
+    "title": "PBVS 用世界系位置误差调线速度；四元数左乘误差用于角速度反馈",
+    "tex": "\\begin{gathered}\nv_{\\mathrm{PBVS}}^W=v_{\\mathrm{ref}}^W+k_p(p_{\\mathrm{ref}}-p_{\\mathrm{tcp}})\\\\\n\\omega_{\\mathrm{cmd}}^W=\\omega_{\\mathrm{ref}}^W+k_p\\operatorname{rotvec}(Q_*\\otimes Q^{-1}).\n\\end{gathered}"
+  },
+  {
+    "id": "desired-corners",
+    "title": "将目标角点从世界系换算到期望相机光学系，再透视投影",
+    "tex": "s_i^*=\\pi\\big((R_{C,*}^W)^{\\mathsf T}(r_{\\mathrm{tag}}^W-r_{\\mathrm{cam},*}^W+d_i^W)\\big)."
+  },
+  {
+    "id": "interaction-matrix",
+    "title": "单个角点的 2×6 交互矩阵：按深度、归一化横纵坐标计算",
+    "tex": "L_i=\\begin{bmatrix}\n-1/Z_i & 0 & x_i/Z_i & x_i y_i & -(1+x_i^2) & y_i\\\\\n0 & -1/Z_i & y_i/Z_i & 1+y_i^2 & -x_i y_i & -x_i\n\\end{bmatrix}."
+  },
+  {
+    "id": "ibvs-velocity",
+    "title": "四角 IBVS 用平均平移交互矩阵解相机线速度，再变换为 TCP 速度",
+    "tex": "\\begin{aligned}\n\\bar L_v&=[L_v(s)+L_v(s^*)]/2,\\\\\nv_C&=\\arg\\min_v\\|\\bar L_v v+k_{\\mathrm{img}}(s-s^*)+L_\\omega(s)\\omega_C\\|_2^2,\\\\\nv_{\\mathrm{IBVS}}^W&=R_C^W v_C+v_{\\mathrm{ref}}^W-\\omega_{\\mathrm{cmd}}^W\\times r^W.\n\\end{aligned}"
+  },
+  {
+    "id": "damped-inverse",
+    "title": "阻尼最小二乘逆解；阻尼随最小奇异值接近零而增大",
+    "tex": "\\begin{gathered}\n\\dot q^* = J^{\\mathsf T}(JJ^{\\mathsf T}+\\lambda^2 I_6)^{-1}\\xi_{\\mathrm{lim}}\\\\\n\\lambda^2=\\lambda_0^2\\max\\left(0,1-\\frac{\\sigma_{\\min}(J)^2}{\\epsilon^2}\\right).\n\\end{gathered}"
+  },
+  {
+    "id": "dsc-torque",
+    "title": "动态面内环：关节速度误差、滤波导数、基准力矩及输出力矩限幅",
+    "tex": "\\begin{aligned}\ne_v&=\\dot q^*-\\dot q,\\\\\n\\dot\\alpha_k&=g_f(\\dot q^*-\\alpha_k),\\\\\n\\alpha_{k+1}&=\\alpha_k+\\Delta t\\,\\dot\\alpha_k,\\\\\na_{\\mathrm{cmd}}&=\\dot\\alpha_k+K_d e_v,\\\\\n\\tau_b&=b-\\tau_{\\mathrm{passive}}+M_a a_{\\mathrm{cmd}}+\\tau_{\\mathrm{payload}},\\\\\n\\tau_{\\mathrm{cmd}}&=\\mathrm{clip}(\\tau_b+\\tau_{I,k+1},-\\tau_{\\mathrm{lim}},\\tau_{\\mathrm{lim}}).\n\\end{aligned}"
+  },
+  {
+    "id": "anti-windup",
+    "title": "积分按总力矩余量约束更新，再单独限幅",
+    "tex": "\\begin{aligned}\na_-&=\\min(0,-\\tau_{\\mathrm{lim}}-\\tau_{\\mathrm{pre}}),\\qquad\n a_+=\\max(0,\\tau_{\\mathrm{lim}}-\\tau_{\\mathrm{pre}}),\\\\\n\\Delta\\tau_I&=\\mathrm{clip}(\\Delta t\\,k_i M_a e_v,a_-,a_+),\\\\\n\\tau_{I,k+1}&=\\mathrm{clip}(\\tau_{I,k}+\\Delta\\tau_I,-I_{\\mathrm{lim}},I_{\\mathrm{lim}}).\n\\end{aligned}"
+  },
+  {
+    "id": "grip-force",
+    "title": "由重量估算单指目标力，依据双指法向力调整夹爪位置参考",
+    "tex": "\\begin{aligned}\nF^*&=\\max\\left(F_{\\min},\\frac{s_g W}{2\\mu_g}\\right),\\\\\ne_g&=\\min\\big(F^*-\\min(F_L,F_R),\\,F_{\\max}-\\max(F_L,F_R)\\big),\\\\\nu_g^+&=u_g-\\Delta t\\,\\mathrm{clip}(0.010e_g,-0.12,0.12).\n\\end{aligned}"
+  },
+  {
+    "id": "place-from-marker",
+    "title": "标记 13 加标定偏移得到落点，再扣除物块相对 TCP 的水平偏移",
+    "tex": "\\begin{gathered}\np_{\\mathrm{place}}=p_{13}^{W}+\\Delta_{13\\to\\mathrm{goal}}\\\\\np_{\\mathrm{tcp,ref},xy}=p_{\\mathrm{place},xy}-(R_{\\mathrm{tcp}} a)_{xy}.\n\\end{gathered}"
+  },
+  {
+    "id": "support-height",
+    "title": "检测到接触后按承托力与物重之差调节下降高度，设有最低限位",
+    "tex": "\\begin{aligned}\n e_s&=(F_s-W)/\\max(1,W),\\\\\n \\dot z_{\\mathrm{ref}}&=\\mathrm{clip}(0.004 e_s,-0.003,0.015),\\\\\n z_{\\mathrm{ref}}^+&=\\max\\big(z_{\\min},z_{\\mathrm{ref}}+\\Delta t\\,\\dot z_{\\mathrm{ref}}\\big).\n \\end{aligned}"
+  },
+  {
+    "id": "release-conditions",
+    "title": "松爪必须同时满足承托力范围、落点水平容差和物块速度上限",
+    "tex": "\\begin{gathered}\nr_{\\min} W\\le F_s\\le r_{\\max} W\\\\\n\\|p_{c,xy}-p_{\\mathrm{place},xy}\\|\\le\\epsilon_{\\mathrm{xy}}\\\\\n\\|v_c\\|\\le v_{\\mathrm{still}}.\n\\end{gathered}"
+  }
+]
