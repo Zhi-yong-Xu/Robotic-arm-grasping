@@ -56,9 +56,40 @@ flowchart TD
     class FAIL error
 ```
 
-**切换规则：** 箭头表示允许转移的条件，不是定时播放。任一活动阶段超时可进入 `FAILED`；双指力持续不足、持物滑移、抬升后方块未随动、或下降限位内仍得不到承托，也会中止。持物异常时保持最后的夹爪指令，不强制张爪。撤离切换仅检查末端位姿；绿色方框另按方块状态和承托力计算，不是回位状态的触发条件。
+### 状态与切换条件
 
-[`PandaGraspTask.update()`：完整状态与异常路径](src/task.py#L329)
+状态机由 [`update()`](src/task.py#L329) 在仿真步中更新。下文的“末端位姿到位”指位置误差范数 ≤ `pos_tol`、姿态误差旋转向量范数 < `quat_tol`（见 [`_reached()`](src/task.py#L227)）。
+
+| 状态（代码入口） | 当前状态执行的动作 | 切换条件与下一状态 |
+| --- | --- | --- |
+| [`MOVE_TO_INIT`](src/task.py#L360) | 保持张爪，移动到 `task.init_pos`。 | 末端位姿到位 → `MOVE_TO_CUBE_ABOVE`。 |
+| [`MOVE_TO_CUBE_ABOVE`](src/task.py#L366) | 保持张爪，实时读取 MuJoCo 方块中心和速度，跟踪其上方并加入水平速度前馈。 | 末端位姿到位 → `OPEN_GRIPPER`。 |
+| [`OPEN_GRIPPER`](src/task.py#L377) | 保持张爪，同时继续跟踪方块上方。 | 累计 0.1 仿真秒 → `MOVE_TO_GRAB_HEIGHT`。 |
+| [`MOVE_TO_GRAB_HEIGHT`](src/task.py#L384) | 将跟踪高度切换为 `grab_height`，边跟踪边下降。 | 末端位姿到位，且通过 [`_pickup_synchronized()`](src/task.py#L182) 的三项检查：水平对位误差 ≤ `track_xy_tol`、水平相对速度 ≤ `track_speed_tol`、目标水平速度 ≥ `min_pickup_speed` → `CLOSE_GRIPPER`。 |
+| [`CLOSE_GRIPPER`](src/task.py#L394) | 按 `gripper_wait_steps` 从张开到闭合做线性插值。 同时继续随动；单指触及阈值后可锁存方块相对滑台的偏移，避免夹爪推动方块时追随接触扰动。 | 两指均达到 `min_finger_force`，或闭合斜坡结束 → `VERIFY_GRASP`。此时还未判定夹稳。 |
+| [`VERIFY_GRASP`](src/task.py#L403) | 继续随动，用双指法向力调节夹爪位置指令。 | 弱侧力 ≥ 单指目标力的 90%，且强侧力 ≤ `grip_max_force`；连续满足 `grasp_stable_s` → `LIFT_CUBE`；否则继续确认，超时走下表。 |
+| [`LIFT_CUBE`](src/task.py#L424) | 沿五次曲线抬升 `safe_lift_height`，继续稳力夹持。 起升时逐渐减弱水平随动；方块升高约 15 mm 后不再随滑台平移。 | 抬升曲线结束、末端位姿到位、方块实测升高量 ≥ 0.7 × `safe_lift_height`，且当前失稳计数为零 → `MOVE_TO_PLACE_ABOVE`。 |
+| [`MOVE_TO_PLACE_ABOVE`](src/task.py#L437) | 持物移到 `task.place_pos` 正上方，高度偏置为 `safe_lift_height`。 | 末端位姿到位 → `MOVE_TO_PLACE_HEIGHT`。 |
+| [`MOVE_TO_PLACE_HEIGHT`](src/task.py#L297) | 按 `place_speed` 下降，接近支撑面时减速；接触后按承托力反馈调节高度。 | [`_supported_at_place()`](src/task.py#L282)：承托力在方块重量的 `min_support_ratio` 至 `max_support_ratio` 倍之间，方块中心水平误差 ≤ `place_xy_tol`，线速度范数 ≤ `place_still_speed`；三项连续满足 `grasp_stable_s` → `RELEASE_CUBE`。 |
+| [`RELEASE_CUBE`](src/task.py#L445) | 以当前夹持指令为起点，约 0.2 仿真秒内线性张爪，再等待约 0.1 仿真秒。 | 张爪斜坡和等待均结束 → `RETREAT`。 |
+| [`RETREAT`](src/task.py#L451) | 保持张爪，垂直撤到放置点上方。 | 末端位姿到位 → `MOVE_BACK_TO_INIT`。场景方框变绿是独立验收显示，不决定是否回位。 |
+| [`MOVE_BACK_TO_INIT`](src/task.py#L457) | 保持张爪，回到 `task.init_pos`。 | 末端位姿到位 → `FINISHED`。 |
+| [`FINISHED`](src/task.py#L333) | 本轮成功，保持回位目标。 | 终态；不自动开启下一轮。 |
+| [`FAILED`](src/task.py#L262) | 停止推进任务，保持中止时的末端位姿；夹爪按下表处理。 | 终态；不自动开启下一轮。 |
+
+闭爪结束不代表夹稳，夹爪降到目标高度也不代表可以松爪；是否抬升与是否松爪，分别由夹持力与承托条件能否连续达标来判断。
+
+### 重试与中止
+
+| 异常或超时 | 状态机处理 | 代码入口 |
+| --- | --- | --- |
+| 夹持确认超时 | 等待上限为 `grasp_stable_s` 对应步数加上 1.5 仿真秒对应步数。每次触发时计数加一；未达到 `max_grasp_retries` 则张爪回 `MOVE_TO_CUBE_ABOVE`，达到上限则 `FAILED` 并保留夹爪指令。 | [`_retry()`](src/task.py#L271) |
+| 计算出的单指目标力超过 `grip_max_force` | 直接 `FAILED`。在 `CLOSE_GRIPPER` 张爪，其余触发阶段保留夹爪指令。 | [目标力检查](src/task.py#L346) |
+| 持物时夹持力不足或滑移 | 弱侧力低于 `min_finger_force` 与单指目标力 50% 两者中的较大值，或方块相对夹爪的滑移大于 `max_grasp_slip`；连续达到 `grasp_loss_s` 即 `FAILED`，保留夹爪指令。 | [夹持监测](src/task.py#L350) |
+| 抬升到位但方块未升到验收高度，或降至放置限位仍无足够承托 | 进入 `FAILED`，保留夹爪指令。放置最低指令高度由落点高度减去 `max_place_depth` 得到。 | [`LIFT_CUBE`](src/task.py#L424)、[`_place()`](src/task.py#L297) |
+| 阶段超时 | 通常按 `max_steps_per_phase` 计步，下降放置改用 `place_timeout_s`；超时进入 `FAILED`。按持物处理的路径保留最后夹爪指令，否则张爪。 | [阶段超时检查](src/task.py#L336)、[`_fail()`](src/task.py#L262) |
+
+进入 `FAILED` 只终止本轮抓放流程，不会让 MuJoCo 自动退出。
 
 ## 控制信号流
 
