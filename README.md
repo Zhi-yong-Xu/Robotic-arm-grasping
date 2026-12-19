@@ -91,119 +91,73 @@ flowchart TD
 
 ## 数学过程与代码对应
 
-本文用 $p$ 表示世界系位置，$Q$ 表示姿态四元数，$q$ 表示关节角；下标 $\mathrm{tcp}$ 指末端控制点，$\mathrm{ref}$ 指状态机参考，$\mathrm{xy}$ 指水平分量。$\mathrm{clip}(x,a,b)$ 表示限幅。位置用 m、时间用 s、力用 N。
+本文用 p 表示世界系位置，Q 表示姿态四元数，q 表示关节角；下标 tcp 指末端控制点，ref 指状态机参考，xy 指水平分量。clip(x, a, b) 表示限幅。位置用 m、时间用 s、力用 N。独立公式以 SVG 排版；[公式源文件](docs/formulas/equations.json)保留可复制的 LaTeX。
 
 ### 1. 送件、随动与离台
 
-滑台位置执行器接收正弦参考 $q_s^*$（不是直接改写物块坐标）；物块靠接触摩擦被带动。$A$ 为单侧行程，$T$ 为周期，$2\pi A/T$ 是滑台**指令**速度峰值，不等于闭爪时方块实测速度。
+滑台位置执行器接收正弦参考 q<sub>s</sub><sup>∗</sup>（不是直接改写物块坐标）；物块靠接触摩擦被带动。A 为单侧行程，T 为周期，2π A/T 是滑台**指令**速度峰值，不等于闭爪时方块实测速度。
 
-$$
-q_s^*(t)=A\sin(2\pi t/T),\qquad \max_t|\dot q_s^*|=2\pi A/T
-$$
+![滑台参考为振幅 A、周期 T 的正弦；速度峰值为 2πA 除以 T](docs/formulas/slide-trajectory.svg)
 
-方块位置来自 `data.xpos`，速度来自 `mj_objectVelocity`；滑台速度由滑动轴乘关节速度得到。 初步接触后锁存方块相对滑台的偏移 $d_0$，以滑台为参考，不让夹爪推动物块后改变自己的目标。$h$ 是当前接近或下降阶段的高度偏移；前馈只取水平分量。
+方块位置来自 `data.xpos`，速度来自 `mj_objectVelocity`；滑台速度由滑动轴乘关节速度得到。 初步接触后锁存方块相对滑台的偏移 d<sub>0</sub>，以滑台为参考，不让夹爪推动物块后改变自己的目标。h 是当前接近或下降阶段的高度偏移；前馈只取水平分量。
 
-$$
-p_{\mathrm{ref}}=p_{\mathrm{track}}+h e_z,\qquad
-p_{\mathrm{track}}=p_c \;\text{or}\; p_s+d_0,\qquad
-\xi_{\mathrm{ref}}=[v_{\mathrm{track},x},v_{\mathrm{track},y},0,0,0,0]^{\mathsf T}
-$$
+![随动位置等于跟踪点加竖直偏置；速度前馈仅保留水平两轴](docs/formulas/follow-reference.svg)
 
-闭爪除末端位姿达标外，还要求水平误差和相对速度足够小、目标本身仍在移动。$\epsilon_p$、$\epsilon_v$、$v_{\min}$ 分别对应 `track_xy_tol`、`track_speed_tol`、`min_pickup_speed`。
+闭爪除末端位姿达标外，还要求水平误差和相对速度足够小、目标本身仍在移动。ε<sub>p</sub>、ε<sub>v</sub>、v<sub>min</sub> 分别对应 `track_xy_tol`、`track_speed_tol`、`min_pickup_speed`。
 
-$$
-\begin{aligned}
-\|p_{\mathrm{ref},xy}-p_{\mathrm{tcp},xy}\| &\le \epsilon_p,\\
-\|v_{\mathrm{track},xy}-v_{\mathrm{tcp},xy}\| &\le \epsilon_v,\\
-\|v_{\mathrm{track},xy}\| &\ge v_{\min}.
-\end{aligned}
-$$
+![动中闭爪要求水平误差与相对速度均在容差内，且目标速度不低于阈值](docs/formulas/close-conditions.svg)
 
-夹稳后，末端竖直参考使用五次抬升曲线 $10s^3-15s^4+6s^5$（$s$ 为抬升进度）；水平面将滑台每步位移和水平速度分别乘以随动系数 $w_f$。$c$ 是到目前为止观测到的最大相对初始高度增量（以 m 计）；升高约 15 mm 后不再随动。
+夹稳后，末端竖直参考使用五次抬升曲线 10s<sup>3</sup>−15s<sup>4</sup>+6s<sup>5</sup>（s 为抬升进度）；水平面将滑台每步位移和水平速度分别乘以随动系数 w<sub>f</sub>。c 是到目前为止观测到的最大相对初始高度增量（以 m 计）；升高约 15 mm 后不再随动。
 
-$$
-u=\min(1,c/0.015),\qquad w_f=1-(3u^2-2u^3),\qquad
-\Delta p_{\mathrm{ref},xy}=w_f\Delta p_{s,xy}
-$$
+![离台随动系数由 1 平滑降为 0；水平参考增量等于系数乘滑台位移](docs/formulas/lift-fade.svg)
 
 代码：[滑台命令](src/pickup.py#L56) · [参考构造](src/task.py#L153) · [闭爪条件](src/task.py#L182) · [随动退出](src/task.py#L167)。
 
 ### 2. 限幅与微分逆运动学
 
-世界系位置误差为 $p_{\mathrm{ref}}-p_{\mathrm{tcp}}$，姿态误差为 $\operatorname{rotvec}(Q_*\otimes Q^{-1})$。误差四元数左乘当前姿态得到目标；两部分乘增益 $k_p$ 后叠加参考速度。随动时优先使用状态机的水平速度前馈，而不是再用观测器重复计算。
+世界系位置误差为 p<sub>ref</sub>−p<sub>tcp</sub>，姿态误差为 rotvec(Q<sub>∗</sub> ⊗ Q<sup>−1</sup>)。误差四元数左乘当前姿态得到目标；两部分乘增益 k<sub>p</sub> 后叠加参考速度。随动时优先使用状态机的水平速度前馈，而不是再用观测器重复计算。
 
-$$
-\xi_{\mathrm{cmd}} = \xi_{\mathrm{ref}}+k_p\begin{bmatrix}p_{\mathrm{ref}}-p_{\mathrm{tcp}}\\\operatorname{rotvec}(Q_*\otimes Q^{-1})\end{bmatrix}.
-$$
+![末端速度指令等于参考速度加位置和旋转向量误差反馈](docs/formulas/cartesian-feedback.svg)
 
-末端指令的线速度和角速度分别按范数限幅，再使用同一个世界系几何雅可比 $J$ 求关节速度。配置未开启可操作度零空间项。
+末端指令的线速度和角速度分别按范数限幅，再使用同一个世界系几何雅可比 J 求关节速度。配置未开启可操作度零空间项。
 
-$$
-\dot q^* = J^{\mathsf T}(JJ^{\mathsf T}+\lambda^2 I_6)^{-1}\xi_{\mathrm{lim}},\qquad
-\lambda^2=\lambda_0^2\max\left(0,1-\frac{\sigma_{\min}(J)^2}{\epsilon^2}\right).
-$$
+![阻尼最小二乘逆解；阻尼随最小奇异值接近零而增大](docs/formulas/damped-inverse.svg)
 
-$\xi_{\mathrm{lim}}$ 是限幅后的六维末端速度，$\lambda_0$、$\epsilon$ 对应 `dls_lambda`、`dls_eps`。式中的逆矩阵在实现里用线性方程求解；`dls_lambda: 0.0` 则走 `pinv(J)`。这是末端速度限幅，不是固定的逐关节速度裁剪。
+ξ<sub>lim</sub> 是限幅后的六维末端速度，λ<sub>0</sub>、ε 对应 `dls_lambda`、`dls_eps`。式中的逆矩阵在实现里用线性方程求解；`dls_lambda: 0.0` 则走 `pinv(J)`。这是末端速度限幅，不是固定的逐关节速度裁剪。
 
 代码：[世界系姿态误差](src/kinematic_controller.py#L20) · [速度限幅和阻尼逆解](src/kinematic_controller.py#L94) · [末端雅可比](src/robot.py#L71)。
 
 ### 3. 动态面内环：关节速度到力矩
 
-外环给出 $\dot q^*$，内环对关节速度闭环。$M_a$ 为机械臂惯性子矩阵，$b$ 为重力、科氏与离心偏置，$\tau_{\mathrm{passive}}$ 为仿真被动力矩。$\alpha$ 是速度指令的一阶滤波状态，滤波导数作为加速度项。
+外环给出 q̇<sup>∗</sup>，内环对关节速度闭环。M<sub>a</sub> 为机械臂惯性子矩阵，b 为重力、科氏与离心偏置，τ<sub>passive</sub> 为仿真被动力矩。α 是速度指令的一阶滤波状态，滤波导数作为加速度项。
 
-$$
-\begin{aligned}
-e_v&=\dot q^*-\dot q,\\
-\dot\alpha_k&=g_f(\dot q^*-\alpha_k),\qquad \alpha_{k+1}=\alpha_k+\Delta t\,\dot\alpha_k,\\
-\tau_b&=b-\tau_{\mathrm{passive}}+M_a(\dot\alpha_k+K_d e_v)+\tau_{\mathrm{payload}},\\
-\tau_{\mathrm{cmd}}&=\mathrm{clip}(\tau_b+\tau_{I,k+1},-\tau_{\mathrm{lim}},\tau_{\mathrm{lim}}).
-\end{aligned}
-$$
+![动态面内环：关节速度误差、滤波导数、基准力矩及输出力矩限幅](docs/formulas/dsc-torque.svg)
 
-积分加在**关节力矩内环**，不是对末端位置误差积分。积分增量 $\Delta t\,k_i M_a e_v$ 先受总力矩余量约束（饱和时允许向反方向积分），积分状态再单独限幅。设 $\tau_{\mathrm{pre}}=\tau_b+\tau_{I,k}$，以下向量的 `min`、`max`、`clip` 均逐关节执行：
+积分加在**关节力矩内环**，不是对末端位置误差积分。积分增量 Δt k<sub>i</sub> M<sub>a</sub> e<sub>v</sub> 先受总力矩余量约束（饱和时允许向反方向积分），积分状态再单独限幅。设 τ<sub>pre</sub>=τ<sub>b</sub>+τ<sub>I, k</sub>，以下向量的 `min`、`max`、`clip` 均逐关节执行：
 
-$$
-\begin{aligned}
-a_-&=\min(0,-\tau_{\mathrm{lim}}-\tau_{\mathrm{pre}}),\qquad
- a_+=\max(0,\tau_{\mathrm{lim}}-\tau_{\mathrm{pre}}),\\
-\Delta\tau_I&=\mathrm{clip}(\Delta t\,k_i M_a e_v,a_-,a_+),\\
-\tau_{I,k+1}&=\mathrm{clip}(\tau_{I,k}+\Delta\tau_I,-I_{\mathrm{lim}},I_{\mathrm{lim}}).
-\end{aligned}
-$$
+![积分按总力矩余量约束更新，再单独限幅](docs/formulas/anti-windup.svg)
 
-夹稳前清零，抬升／搬运／下降放置时积分，松爪及回位时按 $\exp(-\Delta t/T_I)$ 衰减，失败时冻结。三套配置都设 `payload_mass: 0.0`，因此 $\tau_{\mathrm{payload}}=0$；这不会删除机械臂的偏置补偿，也不会改变自由方块的重力。若配置正质量，现有可选项 $\tau_{\mathrm{payload}}=-J_v^{\mathsf T}(m_{\mathrm{ff}}g)$ 仅在抬升与搬运启用，下降放置时关闭。
+夹稳前清零，抬升／搬运／下降放置时积分，松爪及回位时按 exp(−Δt/T<sub>I</sub>) 衰减，失败时冻结。三套配置都设 `payload_mass: 0.0`，因此 τ<sub>payload</sub>=0；这不会删除机械臂的偏置补偿，也不会改变自由方块的重力。若配置正质量，现有可选项 τ<sub>payload</sub> = −J<sub>v</sub><sup>T</sup>(m<sub>ff</sub>g) 仅在抬升与搬运启用，下降放置时关闭。
 
 代码：[`DSCController.compute()`](src/dynamic_controller.py#L114) · [抗饱和积分](src/dynamic_controller.py#L97) · [状态机积分模式](src/task.py#L476) · [可选物体前馈](src/dynamic_controller.py#L30)。
 
 ### 4. 夹稳、承托与松爪
 
-**夹稳。** 方块实际重量 $W=m\|g\|$ 来自物理模型。以对称两指侧夹估算所需法向力，安全系数 $s_g$ 和等效摩擦系数 $\mu_g$ 分别由 `grip_safety_factor`、`grip_friction` 配置。更新的是夹爪位置参考 $u_g$，不是直接写入夹持力；指令还受执行器行程约束。`grip_friction` 只用于算力，不会改动模型的接触摩擦。$F_L,F_R$ 为两指实测法向力。
+**夹稳。** 方块实际重量 W=m‖g‖ 来自物理模型。以对称两指侧夹估算所需法向力，安全系数 s<sub>g</sub> 和等效摩擦系数 μ<sub>g</sub> 分别由 `grip_safety_factor`、`grip_friction` 配置。更新的是夹爪位置参考 u<sub>g</sub>，不是直接写入夹持力；指令还受执行器行程约束。`grip_friction` 只用于算力，不会改动模型的接触摩擦。F<sub>L</sub>, F<sub>R</sub> 为两指实测法向力。
 
-$$
-\begin{aligned}
-F^*&=\max\left(F_{\min},\frac{s_g W}{2\mu_g}\right),\\
-e_g&=\min\big(F^*-\min(F_L,F_R),\,F_{\max}-\max(F_L,F_R)\big),\\
-u_g^+&=u_g-\Delta t\,\mathrm{clip}(0.010e_g,-0.12,0.12).
-\end{aligned}
-$$
+![由重量估算单指目标力，依据双指法向力调整夹爪位置参考](docs/formulas/grip-force.svg)
 
-若 $F^*>F_{\max}$，任务中止；较弱一指至少达到 $0.9F^*$、较强一指不超 $F_{\max}$，并连续满足 `grasp_stable_s`，才进入抬升。持物时持续监测接触和相对滑移。
+若 F<sup>∗</sup> &gt; F<sub>max</sub>，任务中止；较弱一指至少达到 0.9F<sup>∗</sup>、较强一指不超 F<sub>max</sub>，并连续满足 `grasp_stable_s`，才进入抬升。持物时持续监测接触和相对滑移。
 
-**承托。** 先以 `place_speed` 下降；到名义高度上方 25 mm 以内时，下降速度上限为 6 mm/s。首次满足 $F_s\ge\max(0.05\,\mathrm{N},0.05W)$ 时，将参考高度重置为当前实测值，避免累积下压；随后以实际向上承托力 $F_s$ 修正高度。$z_{\min}=z_{\mathrm{place}}-\texttt{max\_place\_depth}$。
+**承托。** 先以 `place_speed` 下降；到名义高度上方 25 mm 以内时，下降速度上限为 6 mm/s。首次满足 F<sub>s</sub>≥max(0.05 N, 0.05W) 时，将参考高度重置为当前实测值，避免累积下压；随后以实际向上承托力 F<sub>s</sub> 修正高度。最低高度为名义落点高度减去 `max_place_depth`。
 
-$$
-z_{\mathrm{ref}}^+=\max\left(z_{\min},z_{\mathrm{ref}}+\Delta t\,\mathrm{clip}\left(0.004\frac{F_s-W}{\max(1,W)},-0.003,0.015\right)\right).
-$$
+![检测到接触后按承托力与物重之差调节下降高度，设有最低限位](docs/formulas/support-height.svg)
 
 承托不足则再向下，过大则向上卸载。三项条件连续满足确认窗口才松爪，不按“末端到了 Z”或“识别到标记”直接松爪：
 
-$$
-r_{\min} W\le F_s\le r_{\max} W,\qquad
-\|p_{c,xy}-p_{\mathrm{place},xy}\|\le\epsilon_{\mathrm{xy}},\qquad
-\|v_c\|\le v_{\mathrm{still}}.
-$$
+![松爪必须同时满足承托力范围、落点水平容差和物块速度上限](docs/formulas/release-conditions.svg)
 
-$\epsilon_{\mathrm{xy}}$、$v_{\mathrm{still}}$ 对应 `place_xy_tol`、`place_still_speed`；$r_{\min},r_{\max}$ 对应 `min_support_ratio`、`max_support_ratio`。方块位置、速度与承托力都从 MuJoCo 得到；松爪后绿色方框会随验收结果重新计算。
+ε<sub>xy</sub>、v<sub>still</sub> 对应 `place_xy_tol`、`place_still_speed`；r<sub>min</sub>, r<sub>max</sub> 对应 `min_support_ratio`、`max_support_ratio`。方块位置、速度与承托力都从 MuJoCo 得到；松爪后绿色方框会随验收结果重新计算。
 
 代码：[单指目标力](src/task.py#L202) · [夹爪反馈](src/task.py#L219) · [接触力读取](src/task.py#L234) · [下降与承托调节](src/task.py#L297) · [松爪条件](src/task.py#L282) · [最终验收](src/task.py#L292)。
 
