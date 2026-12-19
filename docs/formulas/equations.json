@@ -1,0 +1,47 @@
+[
+  {
+    "id": "fixed-reference",
+    "title": "固定取件参考：状态入口处的方块中心沿世界 Z 轴加高度偏置",
+    "tex": "p_{\\mathrm{ref}} = p_c(t_{\\mathrm{enter}}) + h e_z,\\qquad e_z=(0,0,1)^{\\mathsf T}"
+  },
+  {
+    "id": "quintic-lift",
+    "title": "抬升位置：起点加抬升高度乘五次平滑曲线",
+    "tex": "p_{\\mathrm{ref}}=p_0+h_l(10s^3-15s^4+6s^5)e_z"
+  },
+  {
+    "id": "cartesian-feedback",
+    "title": "末端速度指令等于参考速度加位置和旋转向量误差反馈",
+    "tex": "\\xi_{\\mathrm{cmd}} = \\xi_{\\mathrm{ref}}+k_p\\begin{bmatrix}p_{\\mathrm{ref}}-p_{\\mathrm{tcp}}\\\\\\operatorname{rotvec}(Q_*\\otimes Q^{-1})\\end{bmatrix}."
+  },
+  {
+    "id": "damped-inverse",
+    "title": "阻尼最小二乘逆解；阻尼随最小奇异值接近零而增大",
+    "tex": "\\begin{gathered}\n\\dot q^* = J^{\\mathsf T}(JJ^{\\mathsf T}+\\lambda^2 I_6)^{-1}\\xi_{\\mathrm{lim}}\\\\\n\\lambda^2=\\lambda_0^2\\max\\left(0,1-\\frac{\\sigma_{\\min}(J)^2}{\\epsilon^2}\\right).\n\\end{gathered}"
+  },
+  {
+    "id": "dsc-torque",
+    "title": "动态面内环：关节速度误差、滤波导数、基准力矩及输出力矩限幅",
+    "tex": "\\begin{aligned}\ne_v&=\\dot q^*-\\dot q,\\\\\n\\dot\\alpha_k&=g_f(\\dot q^*-\\alpha_k),\\\\\n\\alpha_{k+1}&=\\alpha_k+\\Delta t\\,\\dot\\alpha_k,\\\\\na_{\\mathrm{cmd}}&=\\dot\\alpha_k+K_d e_v,\\\\\n\\tau_b&=b-\\tau_{\\mathrm{passive}}+M_a a_{\\mathrm{cmd}}+\\tau_{\\mathrm{payload}},\\\\\n\\tau_{\\mathrm{cmd}}&=\\mathrm{clip}(\\tau_b+\\tau_{I,k+1},-\\tau_{\\mathrm{lim}},\\tau_{\\mathrm{lim}}).\n\\end{aligned}"
+  },
+  {
+    "id": "anti-windup",
+    "title": "积分按总力矩余量约束更新，再单独限幅",
+    "tex": "\\begin{aligned}\na_-&=\\min(0,-\\tau_{\\mathrm{lim}}-\\tau_{\\mathrm{pre}}),\\qquad\n a_+=\\max(0,\\tau_{\\mathrm{lim}}-\\tau_{\\mathrm{pre}}),\\\\\n\\Delta\\tau_I&=\\mathrm{clip}(\\Delta t\\,k_i M_a e_v,a_-,a_+),\\\\\n\\tau_{I,k+1}&=\\mathrm{clip}(\\tau_{I,k}+\\Delta\\tau_I,-I_{\\mathrm{lim}},I_{\\mathrm{lim}}).\n\\end{aligned}"
+  },
+  {
+    "id": "grip-force",
+    "title": "由重量估算单指目标力，依据双指法向力调整夹爪位置参考",
+    "tex": "\\begin{aligned}\nF^*&=\\max\\left(F_{\\min},\\frac{s_g W}{2\\mu_g}\\right),\\\\\ne_g&=\\min\\big(F^*-\\min(F_L,F_R),\\,F_{\\max}-\\max(F_L,F_R)\\big),\\\\\nu_g^+&=u_g-\\Delta t\\,\\mathrm{clip}(0.010e_g,-0.12,0.12).\n\\end{aligned}"
+  },
+  {
+    "id": "support-height",
+    "title": "检测到接触后按承托力与物重之差调节下降高度，设有最低限位",
+    "tex": "\\begin{aligned}\n e_s&=(F_s-W)/\\max(1,W),\\\\\n \\dot z_{\\mathrm{ref}}&=\\mathrm{clip}(0.004 e_s,-0.003,0.015),\\\\\n z_{\\mathrm{ref}}^+&=\\max\\big(z_{\\min},z_{\\mathrm{ref}}+\\Delta t\\,\\dot z_{\\mathrm{ref}}\\big).\n \\end{aligned}"
+  },
+  {
+    "id": "release-conditions",
+    "title": "松爪必须同时满足承托力范围、落点水平容差和物块速度上限",
+    "tex": "\\begin{gathered}\nr_{\\min} W\\le F_s\\le r_{\\max} W\\\\\n\\|p_{c,xy}-p_{\\mathrm{place},xy}\\|\\le\\epsilon_{\\mathrm{xy}}\\\\\n\\|v_c\\|\\le v_{\\mathrm{still}}.\n\\end{gathered}"
+  }
+]
