@@ -1,25 +1,15 @@
 <body>
-  <body name="d435i_body" pos=" 0.065 0 0.065" quat="0.7071 0 0 -0.7071">
-
-    <geom type="mesh" mesh="d435i_mesh_0" material="d435i_IR_Lens"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_1" material="d435i_IR_Emitter_Lens"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_2" material="d435i_IR_Rim"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_3" material="d435i_IR_Lens"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_4" material="d435i_Cameras_Gray"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_5" material="d435i_Black_Acrylic"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_6" material="d435i_Black_Acrylic"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_7" material="d435i_RGB_Pupil"
-          contype="0" conaffinity="0" group="2"/>
-    <geom type="mesh" mesh="d435i_mesh_8" material="d435i_Metal_Casing"
-          contype="0" conaffinity="0" group="2" mass="0.072"/>
-
-    <camera name="wrist_cam" pos="0 0 0" quat="0 1 0 0" fovy="45"/>
+  <!-- Extend the side bracket so the fingertips do not obscure the block during descent. -->
+  <geom name="d435i_mount" type="capsule" fromto="0.045 0 0.065 0.18 0 0.065" size="0.008"
+        mass="0" contype="0" conaffinity="0" group="2" rgba="0.18 0.18 0.18 1"/>
+  <body name="d435i_body" pos="0.065 0 0.065" quat="0.7071 0 0 -0.7071">
+    <!-- Keep the original mount's lumped mass properties independent of the virtual optical pose. -->
+    <inertial mass="0.090720872699050409" pos="0.0001594642175150226 -0.00020784616013861236 -0.012096373001508407"
+              quat="0.027478252835461958 0.71216339486852109 0.026870644276361322 0.70096092124071419"
+              diaginertia="4.6021158111523093e-05 4.5754333087180412e-05 5.6521254241036586e-06"/>
+    <frame pos="0 0.115 0" quat="0.9238795325112867 0.3826834323650898 0 0">
+      <include file="d435i_parts.xml"/>
+      <camera name="wrist_cam" pos="0 0 0" quat="0 1 0 0" fovy="78"/>
+    </frame>
   </body>
 </body>

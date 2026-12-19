@@ -1,6 +1,26 @@
 simulation:
   model_path: "model/ur3/ur3.xml"
   duration: null
+  viewer_camera: free  # 启动时的窗口视角：workspace_cam / wrist_cam / free
+  moving_pickup:
+    enabled: true
+    amplitude: 0.105  # 滑台往复单侧行程，m
+    period: 4.8      # 往复周期，s
+
+vision:
+  enabled: true
+  servo_mode: pbvs  # pbvs / ibvs；修改后重启
+  ibvs_gain: 4.5    # IBVS 图像特征误差增益，1/s
+  cube_side_normal_xy: [0.0, -1.0]
+  slide_marker_z: -0.0074
+  camera: wrist_cam
+  show_preview: true  # 单独显示控制器收到的腕部 RGB 图像
+  place_search_xy: [-0.06, -0.34]  # 粗略观察位置；实际放置点仍由 ArUco 放置标记决定
+  rate_hz: 30
+  width: 960
+  height: 720
+  cube_half_size: 0.02
+  marker_to_goal_xy: [0.06, 0.0]  # ArUco 放置标记到放置区中心的世界系偏移，m
 
 robot:
   type: "ur3"
@@ -14,13 +34,18 @@ task:
   finger_joints: ["joint7", "joint8"]
   gripper_actuators: ["gripper"]
   init_pos: [0.10, -0.34, 0.21]
+  # 仅供 vision.enabled=false 的真值对照模式使用。
   place_pos: [-0.10, -0.34, 0.010]
   target_quat: [0.5, 0.5, 0.5, -0.5]
   safe_lift_height: 0.12
   grab_height: 0.0
+  track_xy_tol: 0.003     # 闭爪前水平对准容差，m
+  track_speed_tol: 0.018 # 闭爪前水平相对速度容差，m/s
+  min_pickup_speed: 0.065 # 闭爪时要求方块仍明显在移动，m/s
   pos_tol: 0.004
   quat_tol: 0.05
   gripper_wait_steps: 250
+  grasp_stable_s: 0.03  # 双指力需连续达标；UR3 的 100 g 方块使用 30 ms 确认窗口
   gripper_open: 0.032
   gripper_close: 0.0
   grip_friction: 0.75
@@ -37,6 +62,7 @@ kinematic_controller:
   kp: 5.0
   damping: 1.0e-4
   ee_vel_limit: [0.1, 1.0]
+  tracking_linear_vel_limit: 0.24  # 仅运动跟踪阶段，m/s
   dls_lambda: 0.01
   dls_eps: 0.001
   k_manip: 0.0

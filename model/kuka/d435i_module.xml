@@ -1,0 +1,12 @@
+<mujoco model="d435i">
+  <compiler meshdir="assets"/>
+  <asset>
+    <include file="d435i_assets.xml"/>
+  </asset>
+  <worldbody>
+    <body name="d435i_body">
+      <include file="d435i_parts.xml"/>
+      <camera name="wrist_cam" pos="0 0 0" quat="0 1 0 0" fovy="78"/>
+    </body>
+  </worldbody>
+</mujoco>

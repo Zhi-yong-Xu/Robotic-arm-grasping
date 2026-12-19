@@ -1,0 +1,26 @@
+<mujocoinclude>
+  <!-- DICT_4X4_50 stickers: 192 px code on a 256 px white-backed texture.
+       Mesh width includes the quiet zone; the black code occupies 3/4 of that width. -->
+  <texture name="tag_top" type="2d" file="aruco_10.png"/>
+  <material name="vision_cube" texture="tag_top" emission="1" specular="0"/>
+  <mesh name="tag_top_mesh" scale="0.038 0.038 0.0004"
+        vertex="-.5 -.5 -.5 .5 -.5 -.5 .5 .5 -.5 -.5 .5 -.5 -.5 -.5 .5 .5 -.5 .5 .5 .5 .5 -.5 .5 .5"
+        face="0 3 2 0 2 1 4 5 6 4 6 7 0 1 5 0 5 4 1 2 6 1 6 5 2 3 7 2 7 6 3 0 4 3 4 7"
+        texcoord="0 1 1 1 1 0 0 0 0 1 1 1 1 0 0 0"/>
+  <texture name="tag_side" type="2d" file="aruco_11.png"/>
+  <material name="vision_cube_side" texture="tag_side" emission="1" specular="0"/>
+  <texture name="tag_slide" type="2d" file="aruco_12.png"/>
+  <material name="vision_slide" texture="tag_slide" emission="1" specular="0"/>
+  <mesh name="tag_slide_mesh" scale="0.032 0.032 0.0004"
+        vertex="-.5 -.5 -.5 .5 -.5 -.5 .5 .5 -.5 -.5 .5 -.5 -.5 -.5 .5 .5 -.5 .5 .5 .5 .5 -.5 .5 .5"
+        face="0 3 2 0 2 1 4 5 6 4 6 7 0 1 5 0 5 4 1 2 6 1 6 5 2 3 7 2 7 6 3 0 4 3 4 7"
+        texcoord="0 1 1 1 1 0 0 0 0 1 1 1 1 0 0 0"/>
+  <texture name="tag_place" type="2d" file="aruco_13.png"/>
+  <material name="vision_place" texture="tag_place" emission="1" specular="0"/>
+  <mesh name="tag_place_mesh" scale="0.048 0.048 0.0004"
+        vertex="-.5 -.5 -.5 .5 -.5 -.5 .5 .5 -.5 -.5 .5 -.5 -.5 -.5 .5 .5 -.5 .5 .5 .5 .5 -.5 .5 .5"
+        face="0 3 2 0 2 1 4 5 6 4 6 7 0 1 5 0 5 4 1 2 6 1 6 5 2 3 7 2 7 6 3 0 4 3 4 7"
+        texcoord="0 1 1 1 1 0 0 0 0 1 1 1 1 0 0 0"/>
+  <texture name="tag_slide_aux" type="2d" file="aruco_14.png"/>
+  <material name="vision_slide_aux" texture="tag_slide_aux" emission="1" specular="0"/>
+</mujocoinclude>

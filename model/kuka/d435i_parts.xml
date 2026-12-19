@@ -1,0 +1,21 @@
+<body>
+  <geom type="mesh" mesh="d435i_mesh_0" material="d435i_IR_Lens"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_1" material="d435i_IR_Emitter_Lens"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_2" material="d435i_IR_Rim"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_3" material="d435i_IR_Lens"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_4" material="d435i_Cameras_Gray"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_5" material="d435i_Black_Acrylic"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_6" material="d435i_Black_Acrylic"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_7" material="d435i_RGB_Pupil"
+        contype="0" conaffinity="0" group="2"/>
+  <geom type="mesh" mesh="d435i_mesh_8" material="d435i_Metal_Casing"
+        contype="0" conaffinity="0" group="2" mass="0.072"/>
+
+</body>

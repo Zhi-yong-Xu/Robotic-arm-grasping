@@ -1,6 +1,11 @@
 <mujoco model="panda">
-  <compiler angle="radian" meshdir="assets" autolimits="true"/>
+  <compiler texturedir="../markers" angle="radian" meshdir="assets" autolimits="true"/>
   <option integrator="implicitfast" noslip_iterations="4"/>
+  <visual>
+    <global offwidth="1280" offheight="960"/>
+    <!-- 大地面使默认近裁剪面达到 0.2 m，会裁掉腕部相机中的近处方块。 -->
+    <map znear="0.001"/>
+  </visual>
 
   <default>
     <default class="panda">
@@ -36,6 +41,8 @@
   </default>
 
   <asset>
+    <include file="../markers/aruco_assets.xml"/>
+    <model name="d435i" file="../kuka/d435i_module.xml"/>
     <material class="panda" name="white" rgba="1 1 1 1"/>
     <material class="panda" name="off_white" rgba="0.901961 0.921569 0.929412 1"/>
     <material class="panda" name="black" rgba="0.25 0.25 0.25 1"/>
@@ -115,6 +122,7 @@
   </asset>
 
   <worldbody>
+    <camera name="workspace_cam" pos="1.03000 -0.12000 0.64" xyaxes="0.00000000 1.00000000 0.00000000 -0.83004960 -0.00000000 0.55768957" fovy="43"/>
     <geom name="ground" pos="0 0 -0.01" rgba="0.25 0.26 0.25 1" size="100 100 2" type="plane" contype="1" conaffinity="1" friction="1 0.005 0.0001"/>
     <light cutoff="4.0" diffuse="1 1 1" dir="-0.9 -0.9 -2.5" directional="true" exponent="20" pos="0.9 0.9 2.5" specular="0 0 0" />
 
@@ -220,6 +228,12 @@
                       <geom name="hand_capsule" type="capsule" class="collision" conaffinity="1" size="0.04 0.06"
                         quat="1 1 0 0" pos="0 0 0.03"/>
                       <site name="gripper" pos="0 0 0.1"/>
+                      <!-- 腕部固定支架：只用于显示，相机镜头朝向指尖取件区。 -->
+                      <geom name="d435i_mount" type="capsule" fromto="0.028 0 0.018 0.087 0 0.022" size="0.008"
+                            mass="0" contype="0" conaffinity="0" group="2" rgba="0.18 0.18 0.18 1"/>
+                      <frame pos="0.080 0 0.032" xyaxes="0 -1 0 0.780869 0 0.624695">
+                        <attach model="d435i" body="d435i_body" prefix=""/>
+                      </frame>
                       <body name="left_finger" pos="0 0 0.0584">
                         <inertial mass="0.015" pos="0 0 0" diaginertia="2.375e-6 2.375e-6 7.5e-7"/>
                         <joint name="finger_joint1" class="finger"/>
@@ -254,10 +268,26 @@
         </body>
       </body>
     </body>
-    <body name="cube" pos="0.6 0.0 0.012">
+    <!-- 可移动的放置标记：相机测量其位置，标记不承重。 -->
+    <geom name="place_vision_marker" type="mesh" mesh="tag_place_mesh" pos="0.6 -0.36 -0.0096"
+          material="vision_place" contype="0" conaffinity="0"/>
+    <body name="cube" pos="0.6 0.0 0.020">
       <freejoint/>
-      <geom name="cube_collision" type="box" size="0.02 0.02 0.02" mass="5.0"
+      <geom name="cube_collision" type="box" conaffinity="9" size="0.02 0.02 0.02" mass="5.0"
             rgba="1 0.5 0 1" friction="3.0 0.1 0.0001"/>
+      <geom name="cube_vision_top" type="mesh" mesh="tag_top_mesh" pos="0 0 0.0202"
+            material="vision_cube" contype="0" conaffinity="0" mass="0"/>
+      <geom name="cube_vision_front" type="mesh" mesh="tag_top_mesh" pos="0.0202 0 0" xyaxes="0 1 0 0 0 1"
+            material="vision_cube_side" contype="0" conaffinity="0" mass="0"/>
+    </body>
+    <!-- 用独立碰撞位只接触方块，避免滑台与地面、机器人互撞。 -->
+    <body name="pickup_slide" pos="0.6 0.0 -0.004">
+      <joint name="pickup_slide_joint" type="slide" axis="1 0 0" limited="true" range="-0.16 0.16"/>
+      <geom name="pickup_slide_surface" type="box" size="0.06 0.06 0.004" mass="2"
+            contype="8" conaffinity="0" priority="2" condim="3" friction="1.2 0.005 0.0001"
+            solref="0.006 1" solimp="0.99 0.999 0.001" rgba="0.22 0.48 0.65 1"/>
+      <geom name="slide_vision_marker" type="mesh" mesh="tag_slide_mesh" pos="0.043 0.043 0.0044"
+            material="vision_slide" contype="0" conaffinity="0" mass="0"/>
     </body>
   </worldbody>
 
@@ -278,6 +308,8 @@
     <position name="finger2_act" joint="finger_joint2" kp="2000" kv="20" ctrlrange="-0.085 0.04" forcerange="-200 200"/>
     <!-- <motor name="finger1_act" joint="finger_joint1" ctrlrange="-50 50" gear="1"/> -->
     <!-- <motor name="finger2_act" joint="finger_joint2" ctrlrange="-50 50" gear="1"/> -->
+    <position name="pickup_slide_act" joint="pickup_slide_joint" kp="800" kv="65"
+              ctrlrange="-0.15 0.15" forcerange="-60 60"/>
   </actuator>
   <contact>
     <!-- 接触参数针对指垫与方块，避免 5 kg 负载下软接触产生明显穿透。 -->

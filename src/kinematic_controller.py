@@ -38,13 +38,20 @@ def orientation_error_world(quat_des: np.ndarray,
 class VelocityPDController(BaseKinematicController):
     """速度级逆解 + 误差反馈: J·dq = twist_ref + Kp·[位置误差; 姿态误差]。
 
-    位置/姿态误差均在世界系; 关节限速采用等比缩放以保持末端方向。
+    位置/姿态误差均在世界系; 限制的是末端线速度和角速度。
     """
 
     def __init__(self, robot, cfg: dict):
         super().__init__(robot, cfg)
         self.kp = cfg["kp"]
-        self.ee_vel_limit = cfg.get("ee_vel_limit")  
+        self.image_servo = None
+        self.image_feedback = None
+        self.ee_vel_limit = cfg.get("ee_vel_limit")
+        tracking_limit = cfg.get("tracking_linear_vel_limit")
+        self.tracking_linear_vel_limit = None if tracking_limit is None else float(tracking_limit)
+        if self.tracking_linear_vel_limit is not None and not (
+                np.isfinite(self.tracking_linear_vel_limit) and self.tracking_linear_vel_limit > 0):
+            raise ValueError("tracking_linear_vel_limit must be finite and positive")
         self.twist_cmd_raw = np.zeros(6)   # 限幅前的指令 (看超限多少)
         self.twist_cmd = np.zeros(6)       # 实际送入逆解的指令
         self.clipped = False               # 本步是否触发限幅
@@ -85,7 +92,11 @@ class VelocityPDController(BaseKinematicController):
             mujoco.mj_comPos(r.model, r.data)
         norm = np.linalg.norm(g)
         return g / norm if norm > 1e-12 else g
-    
+
+    @property
+    def image_error(self):
+        return None if self.image_feedback is None else self.image_feedback.error
+
     def compute(self, traj, twist_ref) -> dict:
         """解算期望关节速度, 返回 dq 与误差诊断量。"""
         r = self.robot
@@ -96,12 +107,27 @@ class VelocityPDController(BaseKinematicController):
         err6 = np.concatenate([err_p, err_R])
 
         twist = np.asarray(twist_ref, dtype=float) + self.kp * err6
+        self.image_feedback = None
+        if self.image_servo is not None and traj.image_reference is not None:
+            # Compensate the angular motion that will actually be sent to the IK.
+            omega = twist[3:]
+            if self.ee_vel_limit is not None:
+                speed = np.linalg.norm(omega)
+                if speed > self.ee_vel_limit[1]:
+                    omega = omega * (self.ee_vel_limit[1] / speed)
+            linear, self.image_feedback = self.image_servo.compute_linear(
+                traj.image_reference, p_cur, traj.quat, twist_ref[:3], omega)
+            if linear is not None:
+                twist[:3] = linear
 
         # ---------- 末端速度指令限幅: 直接限制指令, 之后正常求解 ----------
         self.clipped = False
         self.twist_cmd_raw = twist.copy()
-        if self.ee_vel_limit is not None:
-            v_max, w_max = float(self.ee_vel_limit[0]), float(self.ee_vel_limit[1])
+        limit = self.ee_vel_limit
+        if traj.twist_feedforward is not None and self.tracking_linear_vel_limit is not None:
+            limit = (self.tracking_linear_vel_limit, limit[1] if limit is not None else np.inf)
+        if limit is not None:
+            v_max, w_max = map(float, limit)
             nv = np.linalg.norm(twist[:3])
             nw = np.linalg.norm(twist[3:])
             if nv > v_max:

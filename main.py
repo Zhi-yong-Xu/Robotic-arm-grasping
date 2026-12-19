@@ -27,6 +27,15 @@ def main():
 
     print(f"任务      : {cfg['task']['type']}    可选: {task_registry.available}")
 
+    vision_cfg = cfg.get("vision", {})
+    perception = "仿真真值对照"
+    if vision_cfg.get('enabled'):
+        camera = vision_cfg.get('camera', 'wrist_cam')
+        mode = vision_cfg.get('servo_mode', 'pbvs')
+        control = 'four-corner IBVS' if mode == 'ibvs' else mode.upper()
+        perception = f"RGB ArUco ({camera}) + {control}"
+    moving = cfg["simulation"].get("moving_pickup", {}).get("enabled", False)
+    print(f"抓放定位  : {perception}；往复滑台：{'开启' if moving else '关闭'}")
     print(f"观测器    : {cfg['observer']['type']}    可选: {observer_registry.available}")
     print(f"运动学控制: {cfg['kinematic_controller']['type']}  可选: {kinematic_registry.available}")
     print(f"动力学控制: {cfg['dynamic_controller']['type']}  可选: {dynamic_registry.available}")

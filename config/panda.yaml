@@ -1,6 +1,24 @@
 simulation:
   model_path: "model/panda/panda.xml"
   duration: null
+  viewer_camera: free  # 启动时的窗口视角：workspace_cam / wrist_cam / free
+  moving_pickup:
+    enabled: true
+    amplitude: 0.12  # 滑台往复单侧行程，m
+    period: 4.8      # 往复周期，s
+
+vision:
+  enabled: true
+  servo_mode: ibvs  # pbvs / ibvs；修改后重启
+  ibvs_gain: 5.0    # IBVS 图像特征误差增益，1/s
+  camera: wrist_cam
+  show_preview: true  # 单独显示控制器收到的腕部 RGB 图像
+  place_search_xy: [0.6, -0.23]  # 粗略观察位置；实际放置点仍由 ArUco 放置标记决定
+  rate_hz: 30
+  width: 960
+  height: 720
+  cube_half_size: 0.02
+  marker_to_goal_xy: [0.0, 0.06]  # ArUco 放置标记到放置区中心的世界系偏移，m
 
 robot:
   type: "panda"
@@ -14,10 +32,14 @@ task:
   finger_joints: ["finger_joint1", "finger_joint2"]
   gripper_actuators: ["finger1_act", "finger2_act"]
   init_pos: [0.6, 0.0, 0.25]
+  # 仅供 vision.enabled=false 的真值对照模式使用。
   place_pos: [0.6, -0.3, 0.01]
   target_quat: [0.0, 1.0, 0.0, 0.0]
   safe_lift_height: 0.15
   grab_height: 0.0
+  track_xy_tol: 0.003     # 闭爪前水平对准容差，m
+  track_speed_tol: 0.018 # 闭爪前水平相对速度容差，m/s
+  min_pickup_speed: 0.065 # 闭爪时要求方块仍明显在移动，m/s
   pos_tol: 0.008
   quat_tol: 0.08
   gripper_wait_steps: 200
@@ -39,6 +61,7 @@ kinematic_controller:
   kp: 5.0
   damping: 1.0e-4
   ee_vel_limit: [0.1, 1.5]
+  tracking_linear_vel_limit: 0.24  # 仅运动跟踪阶段，m/s
   dls_lambda: 0.01
   dls_eps: 1.0e-3
   k_manip: 0.0
